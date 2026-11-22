@@ -8,6 +8,9 @@
         "typecheck": "bun check",
         "demo:dev": "bun --hot packages/demos/dev.ts",
         "demo:build": "bun run --filter @wheezy/demos build",
+        "editor:dev": "bun --hot packages/editor/dev.ts",
+        "editor:build": "bun run --filter @wheezy/editor build",
+        "editor:export": "bun packages/editor/scripts/export-app.ts",
         "prepare": "git-hooks"
     },
     "keywords": [],
@@ -29,6 +32,8 @@
     },
     "workspaces": [
         "packages/engine",
-        "packages/demos"
+        "packages/demos",
+        "packages/editor",
+        "packages/exports/*"
     ]
 }

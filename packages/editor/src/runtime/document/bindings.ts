@@ -1,0 +1,164 @@
+import {
+    type Camera,
+    type EntityID,
+    type IGameObject,
+    type IModelPreloadData,
+} from '@wheezy/engine'
+import { type CharacterController } from '../gameplay/CharacterController'
+import { type TAssetJson, type TComponentJson } from './types'
+
+/**
+ * Live-scene ↔ document bookkeeping. The document is derived from the live
+ * scene by walking the tree and reading components; this class holds what
+ * cannot be recovered from the scene alone:
+ *
+ * - **node ids** — document uuids per GameObject (stable across save/load;
+ *   engine entity ids are per-session). Only nodes TRACKED here are
+ *   serialized, which automatically excludes editor-only objects (camera
+ *   rig, grid, gizmos, pick proxies) and engine-generated gizmo markers.
+ * - **model assets** — which GLB asset a model node was instantiated from,
+ *   the uploaded root, and the set of upload-created descendant ids (skipped
+ *   by the serializer — the skeleton belongs to the asset).
+ * - **component settings** — applied JSON for components whose authored
+ *   state is not fully recoverable from live objects (animator playback
+ *   config, character-controller options).
+ * - **asset registry / skybox / active camera / document name**.
+ */
+export class DocumentBindings {
+    readonly assets = new Map<string, TAssetJson>()
+    /**
+     * parsed GLB preload data shared across applies/undos (keyed by asset
+     * id) — an undo of a model delete must not re-fetch and re-parse the
+     * (potentially huge) file. Play mode passes the EDITOR's cache in, so
+     * entering play re-uploads to the GPU but never re-parses.
+     */
+    readonly glbCache: Map<string, IModelPreloadData>
+    skyboxAssetId?: string
+    documentName = 'untitled'
+
+    constructor(glbCache?: Map<string, IModelPreloadData>) {
+        this.glbCache = glbCache ?? new Map()
+    }
+
+    #nodeIds = new Map<EntityID, string>()
+    #goByNodeId = new Map<string, IGameObject>()
+    #modelAssets = new Map<EntityID, string>()
+    #modelRoots = new Map<EntityID, IGameObject>()
+    #assetOwned = new Set<EntityID>()
+    #settings = new Map<EntityID, Map<string, TComponentJson>>()
+    #controllers = new Map<EntityID, CharacterController>()
+    #activeCamera?: Camera
+
+    bindNode(gameObject: IGameObject, nodeId: string) {
+        this.#nodeIds.set(gameObject.id, nodeId)
+        this.#goByNodeId.set(nodeId, gameObject)
+    }
+
+    /** the document id of a live GameObject, minting one when untracked */
+    nodeId(gameObject: IGameObject): string {
+        let id = this.#nodeIds.get(gameObject.id)
+        if (id === undefined) {
+            id = crypto.randomUUID()
+            this.bindNode(gameObject, id)
+        }
+        return id
+    }
+
+    isTracked(gameObjectId: EntityID): boolean {
+        return this.#nodeIds.has(gameObjectId)
+    }
+
+    gameObjectByNodeId(nodeId: string): IGameObject | undefined {
+        return this.#goByNodeId.get(nodeId)
+    }
+
+    /** every tracked document node: [nodeId, gameObject] */
+    nodeEntries(): Array<[string, IGameObject]> {
+        return [...this.#goByNodeId.entries()]
+    }
+
+    unbindNode(gameObject: IGameObject) {
+        const nodeId = this.#nodeIds.get(gameObject.id)
+        if (nodeId !== undefined) {
+            this.#goByNodeId.delete(nodeId)
+            this.#nodeIds.delete(gameObject.id)
+        }
+        this.#modelAssets.delete(gameObject.id)
+        this.#modelRoots.delete(gameObject.id)
+        this.#settings.delete(gameObject.id)
+        this.#controllers.delete(gameObject.id)
+        if (this.#activeCamera === gameObject) {
+            this.#activeCamera = undefined
+        }
+    }
+
+    setModelAsset(
+        nodeGameObject: IGameObject,
+        assetId: string,
+        modelRoot: IGameObject
+    ) {
+        this.#modelAssets.set(nodeGameObject.id, assetId)
+        this.#modelRoots.set(nodeGameObject.id, modelRoot)
+    }
+
+    modelAssetOf(gameObjectId: EntityID): string | undefined {
+        return this.#modelAssets.get(gameObjectId)
+    }
+
+    modelRootOf(gameObjectId: EntityID): IGameObject | undefined {
+        return this.#modelRoots.get(gameObjectId)
+    }
+
+    /** mark an upload-created object so the serializer skips it */
+    markAssetOwned(gameObject: IGameObject) {
+        this.#assetOwned.add(gameObject.id)
+    }
+
+    unmarkAssetOwned(gameObjectId: EntityID) {
+        this.#assetOwned.delete(gameObjectId)
+    }
+
+    isAssetOwned(gameObjectId: EntityID): boolean {
+        return this.#assetOwned.has(gameObjectId)
+    }
+
+    setSetting(gameObjectId: EntityID, json: TComponentJson) {
+        let byType = this.#settings.get(gameObjectId)
+        if (!byType) {
+            byType = new Map()
+            this.#settings.set(gameObjectId, byType)
+        }
+        byType.set(json.type, json)
+    }
+
+    settingOf(
+        gameObjectId: EntityID,
+        type: string
+    ): TComponentJson | undefined {
+        return this.#settings.get(gameObjectId)?.get(type)
+    }
+
+    clearSetting(gameObjectId: EntityID, type: string) {
+        this.#settings.get(gameObjectId)?.delete(type)
+    }
+
+    setController(gameObjectId: EntityID, controller: CharacterController) {
+        this.#controllers.set(gameObjectId, controller)
+    }
+
+    controllerOf(gameObjectId: EntityID): CharacterController | undefined {
+        return this.#controllers.get(gameObjectId)
+    }
+
+    setActiveCamera(camera: Camera) {
+        this.#activeCamera = camera
+    }
+
+    get activeCamera(): Camera | undefined {
+        return this.#activeCamera
+    }
+
+    isActiveCamera(gameObject: IGameObject): boolean {
+        return this.#activeCamera === gameObject
+    }
+}

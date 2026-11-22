@@ -8,7 +8,7 @@ import {
     type IPhysicsSystem,
     type IRigidBody,
     type TCharacterControllerHandle,
-} from '../../../types'
+} from '@wheezy/engine'
 
 /**
  * Kinematic character movement (root-body mode): binds a character controller

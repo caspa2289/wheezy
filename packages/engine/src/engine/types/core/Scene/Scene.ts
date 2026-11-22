@@ -1,6 +1,7 @@
 import { type IModelPreloadData } from '../..'
 import { type IPointLight, type ISpotLight } from '../../../core'
 import { type IDirectionalLight } from '../../../core/lights/DirectionalLightV2'
+import { type ILightSourceV2 } from '../../../core/lights/LightSourceV2'
 import { type IBufferStorage } from '../BufferStorage'
 import { type ICamera } from '../Camera'
 import { type IGameObject } from '../GameObject'
@@ -40,11 +41,19 @@ export interface IScene {
     /**
      * Per-frame gizmo sync hooks, run by the renderer after light world poses
      * resolve and before the traversal (attach/detach/re-pose takes effect
-     * the same frame). The `Scene` base registers the engine's light and
-     * collider gizmo syncers; scenes may push their own (editor overlays) or
-     * clear the list.
+     * the same frame). The `Scene` base registers nothing — consumers opt in
+     * (the editor runtime's `registerDefaultGizmos` adds the profiler-gated
+     * light/collider markers; scenes may push their own or clear the list).
      */
     gizmoSyncers: Array<(scene: IScene) => void>
+    /**
+     * Hooks run when a light is destroyed (`destroyGameObject` / `dispose`)
+     * so outside-owned per-light parts hanging OUTSIDE the destroyed subtree
+     * (e.g. gizmo markers under `scene.root`) get released. The base
+     * registers nothing; `registerDefaultGizmos` adds the light-gizmo
+     * release.
+     */
+    lightDisposers: Array<(scene: IScene, light: ILightSourceV2) => void>
 
     init: () => Promise<void>
     uploadModel: (props: ISceneUploadModelProps) => Promise<IGameObject>

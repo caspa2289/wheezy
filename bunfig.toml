@@ -8,7 +8,8 @@ bracketSpacing = true
 # "auto" preserves each file's existing endings so --check passes cross-platform.
 endOfLine = "auto"
 
-# dev server (bun --hot packages/demos/dev.ts from repo root): WGSL text loader
-# for the HTML-entry bundling path; must match packages/demos/bunfig.toml
+# dev servers (bun --hot packages/demos/dev.ts / packages/editor/dev.ts from
+# the repo root): WGSL text loader for the HTML-entry bundling path; the
+# package bunfigs (demos/editor) point at the same shared plugin
 [serve.static]
-plugins = ["./packages/demos/scripts/wgsl-plugin.ts"]
+plugins = ["./scripts/wgsl-plugin.ts"]

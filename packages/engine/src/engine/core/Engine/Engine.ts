@@ -49,8 +49,11 @@ export class Engine implements IEngine {
         const frameDelta = time - this.#prevFrameTime
         // the first rAF frame's delta spans everything since page load
         // (prevFrameTime is still 0), which would hand every time system a
-        // dt of seconds — treat it like the initial render(0) frame instead
-        const dt = this.#prevFrameTime ? frameDelta / 100 : 0
+        // dt of seconds — treat it like the initial render(0) frame instead.
+        // Negative deltas happen when render() is called manually with the
+        // default time=0 mid-session (scene switches) — clamping to 0 keeps
+        // accumulators (physics substeps, playheads) from winding backwards
+        const dt = this.#prevFrameTime && frameDelta > 0 ? frameDelta / 100 : 0
         if (this.#prevFrameTime && frameDelta > 0) {
             Profiler.sample('frame', frameDelta)
             Profiler.sample('fps', 1000 / frameDelta)

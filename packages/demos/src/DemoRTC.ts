@@ -8,6 +8,7 @@ import {
     renderer,
 } from '@wheezy/engine'
 import { ArcBallCamera } from '@wheezy/engine/src/engine/core/cameras/ArcBallCamera'
+import { registerDefaultGizmos } from '@wheezy/editor/runtime'
 import { mat4, vec3 } from 'wgpu-matrix'
 
 export class DemoRTC extends Scene implements IScene {
@@ -18,6 +19,7 @@ export class DemoRTC extends Scene implements IScene {
 
     constructor() {
         super()
+        registerDefaultGizmos(this)
 
         this.camera = new ArcBallCamera({
             canvasHeight: renderer.context.canvas.height,

@@ -1,0 +1,396 @@
+import {
+    Collider,
+    DirectionalLightV2,
+    EntityTypes,
+    type ICharacterControllerOptions,
+    type IGameObject,
+    type IScene,
+    type TColliderShape,
+    PerspectiveCamera,
+    PointLight,
+    RigidBody,
+    SpotLight,
+    WheezyGLBLoader,
+} from '@wheezy/engine'
+import { vec3, type Vec3 } from 'wgpu-matrix'
+import { CharacterController } from '../gameplay/CharacterController'
+import { createPrimitiveMesh } from '../primitives'
+import { type DocumentBindings } from './bindings'
+import {
+    type IAnimatorComponentJson,
+    type ICharacterControllerComponentJson,
+    type IColliderComponentJson,
+    type IDirectionalLightComponentJson,
+    type IPointLightComponentJson,
+    type IPrimitiveComponentJson,
+    type ISpotLightComponentJson,
+    type ICameraComponentJson,
+    type IModelComponentJson,
+    type IRigidBodyComponentJson,
+    type TColliderShapeJson,
+    type TComponentJson,
+    type TVec3Json,
+} from './types'
+
+/**
+ * The component descriptor logic: `applyComponent` instantiates one document
+ * component onto a live node, `serializeComponents` reads a live node back
+ * into document JSON (canonical order: model, camera, rigidBody, colliders,
+ * lights, animator, characterController — documents stay diff-stable).
+ *
+ * Components whose authored state is not fully recoverable from the live
+ * object (animator playback config, controller options) round-trip through
+ * the DocumentBindings settings store, written at apply time.
+ */
+
+export interface IApplyContext {
+    scene: IScene
+    node: IGameObject
+    bindings: DocumentBindings
+    /** prefix for relative asset paths ('/project/' in the editor dev server) */
+    assetBase: string
+}
+
+const vec3ToTuple = (value: Vec3): TVec3Json => [
+    value[0]!,
+    value[1]!,
+    value[2]!,
+]
+
+function jsonToShape(json: TColliderShapeJson): TColliderShape {
+    switch (json.type) {
+        case 'box':
+            return {
+                type: 'box',
+                halfExtents: vec3.create(
+                    json.halfExtents[0],
+                    json.halfExtents[1],
+                    json.halfExtents[2]
+                ),
+            }
+        case 'sphere':
+            return { type: 'sphere', radius: json.radius }
+        case 'capsule':
+            return {
+                type: 'capsule',
+                halfHeight: json.halfHeight,
+                radius: json.radius,
+            }
+        case 'cylinder':
+            return {
+                type: 'cylinder',
+                halfHeight: json.halfHeight,
+                radius: json.radius,
+            }
+        case 'convexHull':
+            return { type: 'convexHull', points: new Float32Array(json.points) }
+        case 'trimesh':
+            return {
+                type: 'trimesh',
+                vertices: new Float32Array(json.vertices),
+                indices: new Uint32Array(json.indices),
+            }
+    }
+}
+
+function shapeToJson(shape: TColliderShape): TColliderShapeJson {
+    switch (shape.type) {
+        case 'box':
+            return { type: 'box', halfExtents: vec3ToTuple(shape.halfExtents) }
+        case 'sphere':
+            return { type: 'sphere', radius: shape.radius }
+        case 'capsule':
+            return {
+                type: 'capsule',
+                halfHeight: shape.halfHeight,
+                radius: shape.radius,
+            }
+        case 'cylinder':
+            return {
+                type: 'cylinder',
+                halfHeight: shape.halfHeight,
+                radius: shape.radius,
+            }
+        case 'convexHull':
+            return { type: 'convexHull', points: Array.from(shape.points) }
+        case 'trimesh':
+            return {
+                type: 'trimesh',
+                vertices: Array.from(shape.vertices),
+                indices: Array.from(shape.indices),
+            }
+    }
+}
+
+export async function applyComponent(
+    json: TComponentJson,
+    context: IApplyContext
+): Promise<void> {
+    const { scene, node, bindings } = context
+    switch (json.type) {
+        case 'model': {
+            const asset = bindings.assets.get(json.asset)
+            if (!asset || asset.kind !== 'glb') {
+                throw new Error(
+                    `wheezy editor: model component references unknown glb asset '${json.asset}'`
+                )
+            }
+            let preload = bindings.glbCache.get(json.asset)
+            if (!preload) {
+                preload = await WheezyGLBLoader.loadFromUrl(
+                    context.assetBase + asset.path
+                )
+                bindings.glbCache.set(json.asset, preload)
+            }
+            // material factors bake into the GPU params on first draw — they
+            // must be set on the preload data BEFORE uploadModel
+            if (
+                asset.metallicFactor !== undefined ||
+                asset.roughnessFactor !== undefined
+            ) {
+                for (const material of preload.materials.values()) {
+                    if (asset.metallicFactor !== undefined) {
+                        material.metallicFactor = asset.metallicFactor
+                    }
+                    if (asset.roughnessFactor !== undefined) {
+                        material.roughnessFactor = asset.roughnessFactor
+                    }
+                }
+            }
+            const root = await scene.uploadModel({ modelData: preload })
+            scene.objectManager.reparentObject(root, node)
+            bindings.setModelAsset(node, json.asset, root)
+            markSubtreeAssetOwned(scene, root, bindings)
+            return
+        }
+        case 'primitive': {
+            createPrimitiveMesh(node, scene, json.kind)
+            // the mesh component itself is not serialized — the primitive
+            // setting re-creates it deterministically on load/undo
+            bindings.setSetting(node.id, json)
+            return
+        }
+        case 'directionalLight': {
+            scene.directionalLights.push(
+                new DirectionalLightV2({
+                    parent: node,
+                    color: vec3.create(...json.color),
+                    intensity: json.intensity,
+                    direction: vec3.create(...json.direction),
+                })
+            )
+            return
+        }
+        case 'pointLight': {
+            scene.pointLights.push(
+                new PointLight({
+                    parent: node,
+                    color: vec3.create(...json.color),
+                    intensity: json.intensity,
+                    position: vec3.create(...json.position),
+                    attenuationConstant: json.attenuationConstant,
+                    attenuationLinear: json.attenuationLinear,
+                    attenuationExponential: json.attenuationExponential,
+                })
+            )
+            return
+        }
+        case 'spotLight': {
+            scene.spotLights.push(
+                new SpotLight({
+                    parent: node,
+                    color: vec3.create(...json.color),
+                    intensity: json.intensity,
+                    position: vec3.create(...json.position),
+                    direction: vec3.create(...json.direction),
+                    cutoff: json.cutoff,
+                    attenuationConstant: json.attenuationConstant,
+                    attenuationLinear: json.attenuationLinear,
+                    attenuationExponential: json.attenuationExponential,
+                })
+            )
+            return
+        }
+        case 'camera': {
+            if (!(node instanceof PerspectiveCamera)) {
+                throw new Error(
+                    `wheezy editor: camera component on non-camera node '${node.name}'`
+                )
+            }
+            node.fov = json.fov
+            if (json.active) {
+                bindings.setActiveCamera(node)
+            }
+            return
+        }
+        case 'rigidBody': {
+            new RigidBody(node, scene.physics, { type: json.bodyType })
+            return
+        }
+        case 'collider': {
+            new Collider(node, scene.physics, {
+                shape: jsonToShape(json.shape),
+                offset: vec3.create(...json.offset),
+                layers: {
+                    membership: json.layers.membership,
+                    filter: json.layers.filter,
+                },
+                density: json.density,
+            })
+            return
+        }
+        case 'animator': {
+            bindings.setSetting(node.id, json)
+            const root = bindings.modelRootOf(node.id)
+            const animator = root?.animator ?? node.animator
+            if (animator && json.defaultClip) {
+                animator.play(json.defaultClip, {
+                    loop: json.loop ?? true,
+                    speed: json.speed ?? 1,
+                    fade: json.fade,
+                })
+            } else if (json.defaultClip && !animator) {
+                console.warn(
+                    `wheezy editor: animator defaultClip '${json.defaultClip}' on node '${node.name}' without an animator (is its model component listed first?)`
+                )
+            }
+            return
+        }
+        case 'characterController': {
+            const options: ICharacterControllerOptions = {
+                offset: json.offset,
+                autostep: json.autostep,
+                maxSlopeClimbAngle: json.maxSlopeClimbAngle,
+                minSlopeSlideAngle: json.minSlopeSlideAngle,
+                snapToGround: json.snapToGround,
+                applyImpulsesToDynamicBodies: json.applyImpulsesToDynamicBodies,
+            }
+            const controller = new CharacterController(
+                node,
+                scene.physics,
+                options
+            )
+            bindings.setController(node.id, controller)
+            bindings.setSetting(node.id, json)
+            return
+        }
+    }
+}
+
+/** records every upload-created descendant so the serializer skips them */
+function markSubtreeAssetOwned(
+    scene: IScene,
+    root: IGameObject,
+    bindings: DocumentBindings
+) {
+    const mark = (gameObject: IGameObject) => {
+        bindings.markAssetOwned(gameObject)
+        const path = scene.objectManager.getObjectPath(gameObject)
+        const content = path
+            ? scene.objectManager.sceneTree.getNodeContentAt(path)
+            : null
+        content?.children?.forEach((child) => mark(child.gameObject))
+    }
+    mark(root)
+}
+
+export function serializeComponents(
+    gameObject: IGameObject,
+    bindings: DocumentBindings
+): TComponentJson[] {
+    const out: TComponentJson[] = []
+
+    const primitive = bindings.settingOf(gameObject.id, 'primitive')
+    if (primitive) {
+        out.push(primitive as IPrimitiveComponentJson)
+    }
+
+    const modelAsset = bindings.modelAssetOf(gameObject.id)
+    if (modelAsset !== undefined) {
+        out.push({
+            type: 'model',
+            asset: modelAsset,
+        } satisfies IModelComponentJson)
+    }
+
+    if (gameObject instanceof PerspectiveCamera) {
+        out.push({
+            type: 'camera',
+            active: bindings.isActiveCamera(gameObject),
+            fov: gameObject.fov,
+            zNear: gameObject.zNear,
+            zFar: gameObject.zFar,
+        } satisfies ICameraComponentJson)
+    }
+
+    const body = gameObject.getComponent(EntityTypes.rigidBody)
+    if (body) {
+        out.push({
+            type: 'rigidBody',
+            bodyType: body.bodyType,
+        } satisfies IRigidBodyComponentJson)
+    }
+
+    for (const collider of gameObject.getComponents(EntityTypes.collider)) {
+        out.push({
+            type: 'collider',
+            shape: shapeToJson(collider.shape),
+            offset: vec3ToTuple(collider.offset),
+            layers: {
+                membership: collider.layers.membership,
+                filter: collider.layers.filter,
+            },
+            ...(collider.density !== undefined
+                ? { density: collider.density }
+                : {}),
+        } satisfies IColliderComponentJson)
+    }
+
+    for (const light of gameObject.getComponents(EntityTypes.light)) {
+        if (light instanceof DirectionalLightV2) {
+            out.push({
+                type: 'directionalLight',
+                color: vec3ToTuple(light.color),
+                intensity: light.intensity,
+                direction: vec3ToTuple(light.direction),
+            } satisfies IDirectionalLightComponentJson)
+        } else if (light instanceof SpotLight) {
+            out.push({
+                type: 'spotLight',
+                color: vec3ToTuple(light.color),
+                intensity: light.intensity,
+                position: vec3ToTuple(light.position),
+                direction: vec3ToTuple(light.direction),
+                // the live property stores cos(half-angle) — the document
+                // authors degrees
+                cutoff:
+                    (Math.acos(Math.min(1, Math.max(-1, light.cutoff))) * 180) /
+                    Math.PI,
+                attenuationConstant: light.attenuationConstant,
+                attenuationLinear: light.attenuationLinear,
+                attenuationExponential: light.attenuationExponential,
+            } satisfies ISpotLightComponentJson)
+        } else if (light instanceof PointLight) {
+            out.push({
+                type: 'pointLight',
+                color: vec3ToTuple(light.color),
+                intensity: light.intensity,
+                position: vec3ToTuple(light.position),
+                attenuationConstant: light.attenuationConstant,
+                attenuationLinear: light.attenuationLinear,
+                attenuationExponential: light.attenuationExponential,
+            } satisfies IPointLightComponentJson)
+        }
+    }
+
+    const animator = bindings.settingOf(gameObject.id, 'animator')
+    if (animator) {
+        out.push(animator as IAnimatorComponentJson)
+    }
+    const controller = bindings.settingOf(gameObject.id, 'characterController')
+    if (controller) {
+        out.push(controller as ICharacterControllerComponentJson)
+    }
+
+    return out
+}

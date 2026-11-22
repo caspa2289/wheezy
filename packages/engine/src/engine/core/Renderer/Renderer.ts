@@ -4,6 +4,7 @@ import {
     type IRenderer,
     type IRendererProps,
     type IScene,
+    type ISkin,
     RENDER_OUTPUT_SOURCES,
     type TAntiAliasing,
     type TRenderOutputSource,
@@ -187,6 +188,15 @@ export class Renderer implements IRenderer {
      */
     public releaseScene(scene: IScene) {
         this.#meshGpuData.releaseScene(scene)
+    }
+
+    /**
+     * Releases one skin's joint-palette run and GPU views (single-model
+     * removal — `Scene.destroyGameObject` calls this for skins whose
+     * skeleton was destroyed).
+     */
+    public releaseSkin(skin: ISkin) {
+        this.#skinning.releaseSkin(skin)
     }
 
     /**

@@ -1,18 +1,18 @@
 import { mat4, vec3, type Vec3, vec4 } from 'wgpu-matrix'
 import {
     EntityTypes,
+    GameObject,
     type GLTFAccessor,
     type IGameObject,
     type IMaterial,
     type IMaterialTexture,
     type IMesh,
     type IScene,
-} from '../../../types'
-import { GameObject } from '../../GameObject'
-import { renderer } from '../../globals'
-import { Mesh } from '../../Mesh'
-import { Transform } from '../../Transform'
-import { type ILightSourceV2 } from '../LightSourceV2'
+    Mesh,
+    renderer,
+    Transform,
+} from '@wheezy/engine'
+import { type ILightSourceV2 } from '@wheezy/engine/src/engine/core/lights/LightSourceV2'
 
 // marker size + tessellation — small enough not to occlude the scene,
 // coarse enough to be near-free
@@ -191,10 +191,12 @@ function createGizmoCone() {
  * anchor), plus, for lights with a direction (spot, directional), an
  * emissive **cone** showing where the light points: apex at the anchor,
  * opened along `light.worldDirection` with the spot's real cutoff angle
- * (directional uses a fixed 30° half angle). `Renderer.render` drives `sync`
- * every frame before the scene-tree traversal; visibility comes from the
- * profiler HUD's checkbox (`Profiler.enabled && Profiler.gizmosEnabled`), so
- * gizmos are dev-only like the HUD itself.
+ * (directional uses a fixed 30° half angle). The scene's `gizmoSyncers`
+ * hooks drive `sync` every frame before the scene-tree traversal;
+ * visibility is up to the registering side — `registerDefaultGizmos` gates
+ * on the profiler HUD's checkbox (`Profiler.enabled &&
+ * Profiler.gizmosEnabled`, dev-only like the HUD itself), the editor gates
+ * on its own toolbar toggles.
  *
  * Parts are created once per light (lazily) and then attached to / detached
  * from the scene tree on toggle — the Meshes and their GPU buffers in

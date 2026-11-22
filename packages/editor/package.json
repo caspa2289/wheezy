@@ -1,0 +1,19 @@
+{
+    "name": "@wheezy/editor",
+    "version": "0.1.0",
+    "description": "Visual editor for the wheezy engine",
+    "exports": {
+        ".": "./src/editor/index.ts",
+        "./runtime": "./src/runtime/index.ts"
+    },
+    "scripts": {
+        "dev": "bun --hot dev.ts",
+        "build": "bun scripts/build.ts"
+    },
+    "keywords": [],
+    "author": "caspa2289",
+    "license": "MIT-Modern-Variant",
+    "dependencies": {
+        "@wheezy/engine": "0.1.0"
+    }
+}

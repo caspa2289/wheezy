@@ -1,16 +1,16 @@
 import { vec3, vec4 } from 'wgpu-matrix'
 import {
+    GameObject,
     type GLTFAccessor,
     type ICollider,
     type IGameObject,
     type IMaterial,
     type IMaterialTexture,
     type IScene,
-} from '../../../types'
-import { GameObject } from '../../GameObject'
-import { renderer } from '../../globals'
-import { Mesh } from '../../Mesh'
-import { Transform } from '../../Transform'
+    Mesh,
+    renderer,
+    Transform,
+} from '@wheezy/engine'
 
 // marker look: shaded like any mesh (dim green albedo) plus a fraction of
 // the color as emission so gizmos stay visible in unlit corners — the
@@ -48,9 +48,10 @@ interface ProfilePoint {
  * to its exact dimensions (box/sphere/capsule/cylinder; convex hulls and
  * trimeshes get a small marker sphere at their offset). Markers are children
  * of the collider's body GameObject at the collider's local offset, so they
- * ride along with simulated motion for free. `Renderer.render` drives `sync`
- * every frame before the traversal; visibility comes from the profiler HUD's
- * "collider gizmos" checkbox (dev-only, like the light gizmos). Meshes and
+ * ride along with simulated motion for free. The scene's `gizmoSyncers`
+ * hooks drive `sync` every frame before the traversal; visibility is up to
+ * the registering side (`registerDefaultGizmos` gates on the profiler HUD's
+ * "collider gizmos" checkbox, the editor on its own toggles). Meshes and
  * their GPU buffers survive detach/re-attach toggling.
  */
 export class PhysicsGizmo {

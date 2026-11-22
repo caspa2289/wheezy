@@ -1,4 +1,4 @@
-import { type IAnimator } from '../../../types'
+import { type IAnimator } from '@wheezy/engine'
 
 const PANEL_ID = 'wheezy-animation-debugger'
 const SPEED_MIN = 0.25

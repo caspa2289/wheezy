@@ -1,2 +1,2 @@
 [serve.static]
-plugins = ["./scripts/wgsl-plugin.ts"]
+plugins = ["../../scripts/wgsl-plugin.ts"]

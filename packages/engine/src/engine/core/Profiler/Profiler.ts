@@ -79,9 +79,9 @@ const resolveColliderGizmosEnabled = (): boolean => {
 
 class ProfilerImpl {
     public enabled: boolean
-    /** toggles the per-light debug gizmos (see LightGizmo); HUD checkbox below */
+    /** toggles the per-light debug gizmos (editor runtime's LightGizmo, via registerDefaultGizmos); HUD checkbox below */
     public gizmosEnabled: boolean
-    /** toggles the per-collider debug gizmos (see PhysicsGizmo); HUD checkbox below */
+    /** toggles the per-collider debug gizmos (editor runtime's PhysicsGizmo, via registerDefaultGizmos); HUD checkbox below */
     public colliderGizmosEnabled: boolean
 
     #samples = new Map<ProfilerMetric, Sample[]>()
@@ -141,9 +141,28 @@ class ProfilerImpl {
         this.#createHud()
     }
 
-    public setEnabled(enabled: boolean) {
-        this.enabled = enabled
+    /**
+     * Explicitly spawns the profiler (HUD + sampling) — a simple API call,
+     * independent of the URL param / localStorage auto-config, and it does
+     * NOT persist anything (session-only). Idempotent. Editors/games call
+     * this when they want the profiler (e.g. play mode only).
+     */
+    public spawn() {
+        this.enabled = true
+        ;(window as any).WheezyProfiler = this
+        this.start()
+    }
 
+    /**
+     * Explicitly removes the profiler (HUD destroyed, sampling stopped) —
+     * session-only, does not touch the persisted auto-config.
+     */
+    public despawn() {
+        this.enabled = false
+        this.#destroyHud()
+    }
+
+    public setEnabled(enabled: boolean) {
         try {
             localStorage.setItem(STORAGE_KEY, enabled ? 'on' : 'off')
         } catch {
@@ -151,9 +170,9 @@ class ProfilerImpl {
         }
 
         if (enabled) {
-            this.start()
+            this.spawn()
         } else {
-            this.#destroyHud()
+            this.despawn()
         }
     }
 
@@ -257,7 +276,7 @@ class ProfilerImpl {
 
         this.#makeDraggable(container, titleBar, collapseBtn)
 
-        // light gizmos toggle (drives LightGizmo.sync via Renderer.render)
+        // light gizmos toggle (read by the gizmo syncers registerDefaultGizmos adds to scene.gizmoSyncers)
         const gizmoRow = document.createElement('label')
         gizmoRow.style.cssText =
             'display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;margin-top:2px'
@@ -271,7 +290,7 @@ class ProfilerImpl {
         gizmoRow.appendChild(gizmoCheckbox)
         gizmoRow.appendChild(document.createTextNode('light gizmos'))
 
-        // collider gizmos toggle (drives PhysicsGizmo.sync via Renderer.render)
+        // collider gizmos toggle (read by the gizmo syncers registerDefaultGizmos adds to scene.gizmoSyncers)
         const colliderGizmoRow = document.createElement('label')
         colliderGizmoRow.style.cssText =
             'display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;margin-top:2px'

@@ -1,6 +1,4 @@
 import {
-    AnimationDebugger,
-    CharacterController,
     Collider,
     GameObject,
     type IGameObject,
@@ -15,7 +13,12 @@ import {
     WheezyGLBLoader,
     renderer,
 } from '@wheezy/engine'
-import { FPSController } from '@wheezy/engine/src/utils/FPSController'
+import {
+    AnimationDebugger,
+    CharacterController,
+    FPSController,
+    registerDefaultGizmos,
+} from '@wheezy/editor/runtime'
 import { vec3, vec4 } from 'wgpu-matrix'
 import { setupPhysicsCrates } from './PhysicsCrates'
 
@@ -70,6 +73,7 @@ export class Demo1 extends Scene implements IScene {
 
     constructor() {
         super()
+        registerDefaultGizmos(this)
 
         // first-person rig: the camera rides at the player's origin with an
         // identity local pose and inherits the player's orientation

@@ -1,0 +1,518 @@
+import {
+    EntityTypes,
+    type IGameObject,
+    type IPropertySchema,
+    type IScene,
+    renderer,
+} from '@wheezy/engine'
+import { mat4 } from 'wgpu-matrix'
+import {
+    applyComponent,
+    type DocumentBindings,
+    type IDocumentNode,
+    instantiateNode,
+    LightGizmo,
+    serializeNodeTree,
+    type TComponentJson,
+    type TMatrixJson,
+} from '../../runtime'
+import { type IEditorCommand } from './CommandStack'
+
+/**
+ * Undoable editor operations. Every document mutation goes through one of
+ * these command factories + the CommandStack, so the live scene and the
+ * serialized document can never drift apart and every edit is reversible.
+ * Delete captures the subtree as a document FRAGMENT (original node ids
+ * kept), so undo re-instantiates it identically — model GLBs come from the
+ * bindings' shared cache, no refetch.
+ */
+
+export interface IEditorContext {
+    scene: IScene
+    bindings: DocumentBindings
+    assetBase: string
+    /** refresh hook: pick proxies, hierarchy, inspector, selection box */
+    onNodesChanged: (nodeIds?: string[]) => void
+    /** the selection was (possibly) destroyed — clear/redirect it */
+    onNodeRemoved: (nodeId: string) => void
+}
+
+export interface ICreateNodeSpec {
+    name: string
+    parentNodeId?: string | null
+    /** column-major 16 numbers; default identity */
+    matrix?: TMatrixJson
+    components?: TComponentJson[]
+    /** pre-assigned document id (the create menu assigns one so it can
+     * select the node right after the command runs); minted when omitted */
+    nodeId?: string
+}
+
+const IDENTITY_MATRIX: TMatrixJson = [
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+]
+
+/** every GameObject of the subtree, INCLUDING asset-owned descendants */
+function collectFullSubtree(scene: IScene, root: IGameObject): IGameObject[] {
+    const out: IGameObject[] = []
+    const walk = (gameObject: IGameObject) => {
+        out.push(gameObject)
+        const path = scene.objectManager.getObjectPath(gameObject)
+        const content = path
+            ? scene.objectManager.sceneTree.getNodeContentAt(path)
+            : null
+        content?.children?.forEach((child) => walk(child.gameObject))
+    }
+    walk(root)
+    return out
+}
+
+function deepUnbind(
+    scene: IScene,
+    bindings: DocumentBindings,
+    root: IGameObject
+) {
+    for (const gameObject of collectFullSubtree(scene, root)) {
+        bindings.unbindNode(gameObject)
+        bindings.unmarkAssetOwned(gameObject.id)
+    }
+}
+
+/** doc id of the node's current tree parent (null when directly under root) */
+function currentParentDocId(
+    scene: IScene,
+    bindings: DocumentBindings,
+    gameObject: IGameObject
+): { docId: string | null; gameObject: IGameObject | null } {
+    const path = scene.objectManager.getObjectPath(gameObject)
+    if (!path || path.length < 2) {
+        return { docId: null, gameObject: null }
+    }
+    const parentContent = scene.objectManager.sceneTree.getNodeContentAt(
+        path.slice(0, -1)
+    )
+    const parent = parentContent?.gameObject
+    if (!parent || parent === scene.root) {
+        return { docId: null, gameObject: null }
+    }
+    return {
+        docId: bindings.isTracked(parent.id) ? bindings.nodeId(parent) : null,
+        gameObject: parent,
+    }
+}
+
+export function createNodeCommand(
+    ctx: IEditorContext,
+    spec: ICreateNodeSpec
+): IEditorCommand {
+    // the id is minted ONCE so undo/redo cycles keep a stable document node
+    const nodeId = spec.nodeId ?? crypto.randomUUID()
+    const nodeJson: IDocumentNode = {
+        id: nodeId,
+        name: spec.name,
+        parent: spec.parentNodeId ?? null,
+        transform: { matrix: [...(spec.matrix ?? IDENTITY_MATRIX)] },
+        components: spec.components ?? [],
+    }
+    return {
+        label: `create ${spec.name}`,
+        async do() {
+            const parent =
+                (nodeJson.parent !== null
+                    ? ctx.bindings.gameObjectByNodeId(nodeJson.parent)
+                    : undefined) ?? ctx.scene.root
+            await instantiateNode(
+                ctx.scene,
+                nodeJson,
+                parent,
+                ctx.bindings,
+                ctx.assetBase
+            )
+            ctx.onNodesChanged([nodeId])
+        },
+        undo() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (!gameObject) {
+                return
+            }
+            deepUnbind(ctx.scene, ctx.bindings, gameObject)
+            ctx.scene.destroyGameObject(gameObject)
+            ctx.onNodeRemoved(nodeId)
+            ctx.onNodesChanged()
+        },
+    }
+}
+
+export function deleteNodeCommand(
+    ctx: IEditorContext,
+    nodeId: string
+): IEditorCommand {
+    let fragment: IDocumentNode[] = []
+    let parentNodeId: string | null = null
+    let captured = false
+    return {
+        label: 'delete node',
+        do() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (!gameObject) {
+                return
+            }
+            if (!captured) {
+                const parent = currentParentDocId(
+                    ctx.scene,
+                    ctx.bindings,
+                    gameObject
+                )
+                parentNodeId = parent.docId
+                fragment = serializeNodeTree(
+                    ctx.scene,
+                    ctx.bindings,
+                    gameObject,
+                    parentNodeId
+                )
+                captured = true
+            }
+            deepUnbind(ctx.scene, ctx.bindings, gameObject)
+            ctx.scene.destroyGameObject(gameObject)
+            ctx.onNodeRemoved(nodeId)
+            ctx.onNodesChanged()
+        },
+        async undo() {
+            for (const nodeJson of fragment) {
+                const parent =
+                    (nodeJson.parent !== null
+                        ? ctx.bindings.gameObjectByNodeId(nodeJson.parent)
+                        : undefined) ?? ctx.scene.root
+                await instantiateNode(
+                    ctx.scene,
+                    nodeJson,
+                    parent,
+                    ctx.bindings,
+                    ctx.assetBase
+                )
+            }
+            ctx.onNodesChanged(fragment.map((node) => node.id))
+        },
+    }
+}
+
+export function renameNodeCommand(
+    ctx: IEditorContext,
+    nodeId: string,
+    newName: string
+): IEditorCommand {
+    let oldName = ''
+    let captured = false
+    return {
+        label: `rename ${newName}`,
+        do() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (!gameObject) {
+                return
+            }
+            if (!captured) {
+                oldName = gameObject.name
+                captured = true
+            }
+            gameObject.name = newName
+            ctx.onNodesChanged([nodeId])
+        },
+        undo() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (gameObject) {
+                gameObject.name = oldName
+            }
+            ctx.onNodesChanged([nodeId])
+        },
+    }
+}
+
+export function reparentNodeCommand(
+    ctx: IEditorContext,
+    nodeId: string,
+    newParentId: string | null
+): IEditorCommand {
+    let oldParentId: string | null = null
+    let captured = false
+    const reparent = (parentId: string | null) => {
+        const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+        if (!gameObject) {
+            return
+        }
+        const parent =
+            (parentId !== null
+                ? ctx.bindings.gameObjectByNodeId(parentId)
+                : undefined) ?? ctx.scene.root
+        ctx.scene.objectManager.reparentObject(gameObject, parent)
+    }
+    return {
+        label: 'reparent node',
+        do() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (!gameObject) {
+                return
+            }
+            if (!captured) {
+                oldParentId = currentParentDocId(
+                    ctx.scene,
+                    ctx.bindings,
+                    gameObject
+                ).docId
+                captured = true
+            }
+            // cycle guard: refuse to parent a node into its own subtree
+            if (newParentId !== null) {
+                const target = ctx.bindings.gameObjectByNodeId(newParentId)
+                if (
+                    target &&
+                    collectFullSubtree(ctx.scene, gameObject).includes(target)
+                ) {
+                    return
+                }
+            }
+            reparent(newParentId)
+            ctx.onNodesChanged([nodeId])
+        },
+        undo() {
+            reparent(oldParentId)
+            ctx.onNodesChanged([nodeId])
+        },
+    }
+}
+
+/**
+ * Transform edit. `fromMatrix` supports coalesced gizmo drags: the drag
+ * writes the live matrix directly for preview, then ONE command is executed
+ * on pointer-up with the explicit original matrix (lazy capture would see
+ * the already-dragged value).
+ */
+export function setTransformCommand(
+    ctx: IEditorContext,
+    nodeId: string,
+    newMatrix: TMatrixJson,
+    fromMatrix?: TMatrixJson
+): IEditorCommand {
+    let oldMatrix: TMatrixJson = [...IDENTITY_MATRIX]
+    let captured = false
+    if (fromMatrix !== undefined) {
+        oldMatrix = [...fromMatrix]
+        captured = true
+    }
+    const write = (values: TMatrixJson) => {
+        const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+        if (!gameObject) {
+            return
+        }
+        mat4.copy(new Float32Array(values), gameObject.transform.matrix)
+    }
+    return {
+        label: 'transform',
+        do() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (!gameObject) {
+                return
+            }
+            if (!captured) {
+                oldMatrix = Array.from(gameObject.transform.matrix)
+                captured = true
+            }
+            write(newMatrix)
+            ctx.onNodesChanged([nodeId])
+        },
+        undo() {
+            write(oldMatrix)
+            ctx.onNodesChanged([nodeId])
+        },
+    }
+}
+
+const cloneValue = (value: unknown): unknown =>
+    Array.isArray(value)
+        ? [...(value as number[])]
+        : value instanceof Float32Array
+          ? Array.from(value)
+          : value
+
+/**
+ * Generic property edit driven by an `IPropertySchema` (from the engine's
+ * `describe()` — the inspector never touches component fields directly).
+ */
+export function setPropertyCommand(
+    ctx: IEditorContext,
+    nodeId: string,
+    componentLabel: string,
+    schema: IPropertySchema,
+    newValue: number | boolean | string | Float32Array | number[]
+): IEditorCommand {
+    let oldValue: unknown
+    let captured = false
+    return {
+        label: `${componentLabel}.${schema.key}`,
+        do() {
+            if (!captured) {
+                oldValue = cloneValue(schema.get())
+                captured = true
+            }
+            schema.set?.(newValue as never)
+            ctx.onNodesChanged([nodeId])
+        },
+        undo() {
+            schema.set?.(oldValue as never)
+            ctx.onNodesChanged([nodeId])
+        },
+    }
+}
+
+/** remove a light from its scene array + gizmo parts, then detach it */
+function destroyLight(
+    scene: IScene,
+    light: { parent: IGameObject; destroy: () => void }
+) {
+    for (const array of [
+        scene.directionalLights,
+        scene.pointLights,
+        scene.spotLights,
+    ]) {
+        const index = array.indexOf(light as never)
+        if (index !== -1) {
+            array.splice(index, 1)
+            break
+        }
+    }
+    LightGizmo.releaseLight(scene, light as never)
+    light.destroy()
+}
+
+/**
+ * Adds one component to a node. The P2 add-component menu offers rigidBody,
+ * collider and the three lights; model/camera/animator/controller come into
+ * existence through the create menu (whole-node commands) instead.
+ */
+export function addComponentCommand(
+    ctx: IEditorContext,
+    nodeId: string,
+    json: TComponentJson
+): IEditorCommand {
+    let createdLight: { parent: IGameObject; destroy: () => void } | undefined
+    return {
+        label: `add ${json.type}`,
+        async do() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (!gameObject) {
+                return
+            }
+            await applyComponent(json, {
+                scene: ctx.scene,
+                node: gameObject,
+                bindings: ctx.bindings,
+                assetBase: ctx.assetBase,
+            })
+            if (
+                json.type === 'directionalLight' ||
+                json.type === 'pointLight' ||
+                json.type === 'spotLight'
+            ) {
+                createdLight = [
+                    ...ctx.scene.directionalLights,
+                    ...ctx.scene.pointLights,
+                    ...ctx.scene.spotLights,
+                ]
+                    .reverse()
+                    .find((light) => light.parent === gameObject)
+            }
+            ctx.onNodesChanged([nodeId])
+        },
+        undo() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (!gameObject) {
+                return
+            }
+            switch (json.type) {
+                case 'rigidBody':
+                    gameObject.getComponent(EntityTypes.rigidBody)?.destroy()
+                    break
+                case 'collider': {
+                    const colliders = gameObject.getComponents(
+                        EntityTypes.collider
+                    )
+                    colliders[colliders.length - 1]?.destroy()
+                    break
+                }
+                case 'directionalLight':
+                case 'pointLight':
+                case 'spotLight':
+                    if (createdLight) {
+                        destroyLight(ctx.scene, createdLight)
+                        createdLight = undefined
+                    }
+                    break
+                case 'primitive': {
+                    const mesh = gameObject.getComponent(EntityTypes.mesh)
+                    if (mesh) {
+                        renderer.releaseMesh(mesh, ctx.scene)
+                        mesh.destroy()
+                    }
+                    ctx.bindings.clearSetting(gameObject.id, 'primitive')
+                    break
+                }
+                default:
+                    break
+            }
+            ctx.onNodesChanged([nodeId])
+        },
+    }
+}
+
+/**
+ * Default component payloads for the create/add menus (kept next to the
+ * commands so both menus build identical JSON).
+ */
+export function defaultComponent(
+    kind:
+        | 'rigidBody'
+        | 'colliderBox'
+        | 'pointLight'
+        | 'spotLight'
+        | 'directionalLight'
+): TComponentJson {
+    switch (kind) {
+        case 'rigidBody':
+            return { type: 'rigidBody', bodyType: 'dynamic' }
+        case 'colliderBox':
+            return {
+                type: 'collider',
+                shape: { type: 'box', halfExtents: [0.5, 0.5, 0.5] },
+                offset: [0, 0, 0],
+                layers: { membership: 1, filter: 0xffff },
+            }
+        case 'pointLight':
+            return {
+                type: 'pointLight',
+                color: [1, 1, 1],
+                intensity: 1,
+                position: [0, 0, 0],
+                attenuationConstant: 1,
+                attenuationLinear: 0.25,
+                attenuationExponential: 0.25,
+            }
+        case 'spotLight':
+            return {
+                type: 'spotLight',
+                color: [1, 1, 1],
+                intensity: 1,
+                position: [0, 0, 0],
+                direction: [0, -1, 0],
+                cutoff: 20,
+                attenuationConstant: 1,
+                attenuationLinear: 0.002,
+                attenuationExponential: 0.002,
+            }
+        case 'directionalLight':
+            return {
+                type: 'directionalLight',
+                color: [1, 1, 1],
+                intensity: 1,
+                direction: [0, -1, 0],
+            }
+    }
+}

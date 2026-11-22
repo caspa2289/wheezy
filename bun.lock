@@ -5,7 +5,7 @@
     "": {
       "name": "wheezy",
       "dependencies": {
-        "@dimforge/rapier3d-compat": "^0.21.0",
+        "@dimforge/rapier3d-compat": "0.21.0",
         "@loaders.gl/core": "4.1.3",
         "@loaders.gl/gltf": "4.1.3",
         "wgpu-matrix": "3.0.1",
@@ -20,12 +20,28 @@
       "name": "@wheezy/demos",
       "version": "1.0.0",
       "dependencies": {
+        "@wheezy/editor": "0.1.0",
+        "@wheezy/engine": "0.1.0",
+      },
+    },
+    "packages/editor": {
+      "name": "@wheezy/editor",
+      "version": "0.1.0",
+      "dependencies": {
         "@wheezy/engine": "0.1.0",
       },
     },
     "packages/engine": {
       "name": "@wheezy/engine",
       "version": "0.1.0",
+    },
+    "packages/exports/default": {
+      "name": "@wheezy/export-default",
+      "version": "0.1.0",
+      "dependencies": {
+        "@wheezy/editor": "0.1.0",
+        "@wheezy/engine": "0.1.0",
+      },
     },
   },
   "trustedDependencies": [
@@ -72,7 +88,11 @@
 
     "@wheezy/demos": ["@wheezy/demos@workspace:packages/demos"],
 
+    "@wheezy/editor": ["@wheezy/editor@workspace:packages/editor"],
+
     "@wheezy/engine": ["@wheezy/engine@workspace:packages/engine"],
+
+    "@wheezy/export-default": ["@wheezy/export-default@workspace:packages/exports/default"],
 
     "argparse": ["argparse@1.0.10", "", { "dependencies": { "sprintf-js": "~1.0.2" } }, "sha512-o5Roy6tNG4SL/FOkCAN6RzjiakZS25RLYFrcMttJqbdd8BWrnA+fGz57iN5Pb06pvBGvl5gQ0B48dJlslXvoTg=="],
 

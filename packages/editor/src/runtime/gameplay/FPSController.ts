@@ -1,6 +1,6 @@
 import { mat4, vec3 } from 'wgpu-matrix'
-import { type ICharacterController, type IGameObject } from '../../engine/types'
-import { Stuff } from '../Stuff'
+import { type ICharacterController, type IGameObject } from '@wheezy/engine'
+import { Stuff } from '@wheezy/engine/src/utils/Stuff'
 
 export interface FPSControllerProps {
     canvas: HTMLCanvasElement

@@ -1,0 +1,210 @@
+{
+    "format": "wheezy-scene/1",
+    "meta": { "name": "fixture", "editorVersion": "0.1.0" },
+    "assets": {
+        "duck": { "kind": "glb", "path": "assets/Duck.glb" },
+        "shrek": {
+            "kind": "glb",
+            "path": "assets/BabyShrek.glb",
+            "metallicFactor": 0.1,
+            "roughnessFactor": 0.9
+        }
+    },
+    "environment": {
+        "skybox": null,
+        "ambient": { "color": [1, 1, 1], "intensity": 0.35 },
+        "exposure": 1.1,
+        "antiAliasing": "fxaa"
+    },
+    "nodes": [
+        {
+            "id": "n-sun",
+            "name": "Sun",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 5, 0, 1]
+            },
+            "components": [
+                {
+                    "type": "directionalLight",
+                    "color": [1, 0.95, 0.9],
+                    "intensity": 1.2,
+                    "direction": [0, -1, 0]
+                }
+            ]
+        },
+        {
+            "id": "n-point",
+            "name": "PointFill",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 1.5, 2, 1]
+            },
+            "components": [
+                {
+                    "type": "pointLight",
+                    "color": [0.4, 0.7, 1],
+                    "intensity": 2,
+                    "position": [0, 0.5, 0],
+                    "attenuationConstant": 1,
+                    "attenuationLinear": 0.25,
+                    "attenuationExponential": 0.25
+                }
+            ]
+        },
+        {
+            "id": "n-spot",
+            "name": "KeySpot",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -2, 3, 2, 1]
+            },
+            "components": [
+                {
+                    "type": "spotLight",
+                    "color": [1, 0.75, 0.5],
+                    "intensity": 3,
+                    "position": [0, 0, 0],
+                    "direction": [0.5, -1, -0.5],
+                    "cutoff": 20,
+                    "attenuationConstant": 1,
+                    "attenuationLinear": 0.002,
+                    "attenuationExponential": 0.002
+                }
+            ]
+        },
+        {
+            "id": "n-camera",
+            "name": "MainCamera",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 6, 1]
+            },
+            "components": [
+                {
+                    "type": "camera",
+                    "active": true,
+                    "fov": 65,
+                    "zNear": 0.1,
+                    "zFar": 500
+                }
+            ]
+        },
+        {
+            "id": "n-ground",
+            "name": "Ground",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.5, 0, 1]
+            },
+            "components": [
+                { "type": "rigidBody", "bodyType": "static" },
+                {
+                    "type": "collider",
+                    "shape": { "type": "box", "halfExtents": [5, 0.5, 5] },
+                    "offset": [0, 0, 0],
+                    "layers": { "membership": 2, "filter": 65535 }
+                }
+            ]
+        },
+        {
+            "id": "n-crate",
+            "name": "Crate",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 3, 0, 1]
+            },
+            "components": [
+                { "type": "rigidBody", "bodyType": "dynamic" },
+                {
+                    "type": "collider",
+                    "shape": {
+                        "type": "box",
+                        "halfExtents": [0.35, 0.35, 0.35]
+                    },
+                    "offset": [0, 0, 0],
+                    "layers": { "membership": 1, "filter": 65535 },
+                    "density": 500
+                }
+            ]
+        },
+        {
+            "id": "n-player",
+            "name": "Player",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0.91, 0, 1]
+            },
+            "components": [
+                { "type": "rigidBody", "bodyType": "kinematic" },
+                {
+                    "type": "collider",
+                    "shape": {
+                        "type": "capsule",
+                        "halfHeight": 0.5,
+                        "radius": 0.4
+                    },
+                    "offset": [0, 0, 0],
+                    "layers": { "membership": 4, "filter": 65527 }
+                },
+                {
+                    "type": "characterController",
+                    "autostep": { "maxHeight": 0.45, "minWidth": 0.2 },
+                    "applyImpulsesToDynamicBodies": true
+                }
+            ]
+        },
+        {
+            "id": "n-duck",
+            "name": "Duck",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1.5, 0, 1, 1]
+            },
+            "components": [{ "type": "model", "asset": "duck" }]
+        },
+        {
+            "id": "n-shrek",
+            "name": "BabyShrek",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1.5, 0, -1, 1]
+            },
+            "components": [
+                { "type": "model", "asset": "shrek" },
+                {
+                    "type": "animator",
+                    "defaultClip": "mixamo.com",
+                    "loop": true,
+                    "speed": 1
+                }
+            ]
+        },
+        {
+            "id": "n-group",
+            "name": "Group",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+            },
+            "components": []
+        },
+        {
+            "id": "n-child",
+            "name": "ChildOfGroup",
+            "parent": "n-group",
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1]
+            },
+            "components": [
+                { "type": "rigidBody", "bodyType": "dynamic" },
+                {
+                    "type": "collider",
+                    "shape": { "type": "sphere", "radius": 0.25 },
+                    "offset": [0, 0, 0],
+                    "layers": { "membership": 1, "filter": 65535 }
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,182 @@
+import {
+    GameObject,
+    type IGameObject,
+    type IScene,
+    PerspectiveCamera,
+    renderer,
+    Transform,
+    type TSkyboxBitmaps,
+} from '@wheezy/engine'
+import { mat4, vec3 } from 'wgpu-matrix'
+import { type DocumentBindings } from './bindings'
+import { applyComponent } from './components'
+import {
+    type ICameraComponentJson,
+    type IDocumentNode,
+    type IEnvironmentJson,
+    type ISceneDocument,
+    SCENE_FORMAT,
+} from './types'
+
+export interface IApplyOptions {
+    /** prefix for relative asset paths; default '/project/' (editor dev server) */
+    assetBase?: string
+}
+
+/** TSkyboxBitmaps face order */
+const CUBEMAP_FACES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'] as const
+
+/**
+ * Instantiates a `wheezy-scene/1` document into a live scene: fills the
+ * bindings' asset registry, applies the environment onto the renderer,
+ * then creates the nodes IN DOCUMENT ORDER (parents before children — the
+ * loader throws on a forward parent reference).
+ *
+ * Shared by the editor (loading a document into the EditorScene), play mode
+ * and exported apps (via `loadScene`).
+ */
+export async function applyDocument(
+    scene: IScene,
+    document: ISceneDocument,
+    bindings: DocumentBindings,
+    options?: IApplyOptions
+): Promise<void> {
+    if (document.format !== SCENE_FORMAT) {
+        throw new Error(
+            `wheezy editor: unsupported scene format '${document.format}' (expected '${SCENE_FORMAT}')`
+        )
+    }
+    const assetBase = options?.assetBase ?? '/project/'
+
+    for (const [assetId, asset] of Object.entries(document.assets ?? {})) {
+        bindings.assets.set(assetId, asset)
+    }
+    if (document.meta?.name) {
+        bindings.documentName = document.meta.name
+    }
+
+    await applyEnvironment(document.environment, bindings, assetBase)
+
+    for (const nodeJson of document.nodes ?? []) {
+        if (bindings.gameObjectByNodeId(nodeJson.id)) {
+            throw new Error(
+                `wheezy editor: duplicate document node id '${nodeJson.id}'`
+            )
+        }
+        let parent: IGameObject = scene.root
+        if (nodeJson.parent !== null) {
+            const parentGameObject = bindings.gameObjectByNodeId(
+                nodeJson.parent
+            )
+            if (!parentGameObject) {
+                throw new Error(
+                    `wheezy editor: node '${nodeJson.id}' references unknown parent '${nodeJson.parent}' — nodes must be ordered parents-first`
+                )
+            }
+            parent = parentGameObject
+        }
+        await instantiateNode(scene, nodeJson, parent, bindings, assetBase)
+    }
+}
+
+/**
+ * Creates ONE document node (GameObject + transform + every component in
+ * array order) under `parent` and binds it to its document id. Component
+ * order matters: `model` before `animator`, `rigidBody` before
+ * `collider`/`characterController`. Used by `applyDocument` and by the
+ * editor's create/undo operations (which re-instantiate serialized node
+ * fragments under their ORIGINAL document ids).
+ */
+export async function instantiateNode(
+    scene: IScene,
+    nodeJson: IDocumentNode,
+    parent: IGameObject,
+    bindings: DocumentBindings,
+    assetBase = '/project/'
+): Promise<IGameObject> {
+    // camera nodes ARE PerspectiveCamera GameObjects (the camera is not a
+    // component) — zNear/zFar are construction-only, so the node object
+    // must be built from the camera component's JSON
+    const cameraJson = nodeJson.components.find(
+        (component): component is ICameraComponentJson =>
+            component.type === 'camera'
+    )
+    let gameObject: IGameObject
+    if (cameraJson) {
+        const camera = new PerspectiveCamera({
+            canvasWidth: renderer.context.canvas.width,
+            canvasHeight: renderer.context.canvas.height,
+            zNear: cameraJson.zNear,
+            zFar: cameraJson.zFar,
+        })
+        mat4.copy(new Float32Array(nodeJson.transform.matrix), camera.matrix)
+        gameObject = camera
+    } else {
+        const node = new GameObject()
+        new Transform(node, new Float32Array(nodeJson.transform.matrix))
+        gameObject = node
+    }
+    gameObject.name = nodeJson.name
+    scene.objectManager.addObject(gameObject, parent)
+    bindings.bindNode(gameObject, nodeJson.id)
+
+    for (const componentJson of nodeJson.components) {
+        await applyComponent(componentJson, {
+            scene,
+            node: gameObject,
+            bindings,
+            assetBase,
+        })
+    }
+    return gameObject
+}
+
+async function applyEnvironment(
+    environment: IEnvironmentJson | undefined,
+    bindings: DocumentBindings,
+    assetBase: string
+): Promise<void> {
+    if (!environment) {
+        return
+    }
+    if (environment.ambient) {
+        renderer.ambientLightColor = vec3.create(
+            environment.ambient.color[0],
+            environment.ambient.color[1],
+            environment.ambient.color[2]
+        )
+        renderer.ambientLightIntensity = environment.ambient.intensity
+    }
+    if (environment.exposure !== undefined) {
+        renderer.exposure = environment.exposure
+    }
+    if (environment.antiAliasing) {
+        renderer.antiAliasing = environment.antiAliasing
+    }
+    if (environment.skybox) {
+        const asset = bindings.assets.get(environment.skybox.asset)
+        if (!asset || asset.kind !== 'cubemap') {
+            throw new Error(
+                `wheezy editor: environment.skybox references unknown cubemap asset '${environment.skybox.asset}'`
+            )
+        }
+        const bitmaps = await Promise.all(
+            CUBEMAP_FACES.map(async (face) => {
+                const url = `${assetBase}${asset.basePath}_${face}.${asset.format}`
+                const response = await fetch(url)
+                if (!response.ok) {
+                    throw new Error(
+                        `wheezy editor: cubemap face load failed (${response.status}): ${url}`
+                    )
+                }
+                return createImageBitmap(await response.blob())
+            })
+        )
+        renderer.setSkyBoxTexture(bitmaps as TSkyboxBitmaps)
+        bindings.skyboxAssetId = environment.skybox.asset
+    } else if (environment.skybox === null) {
+        // explicit null = "no skybox asset"; an ABSENT key (partial/fragment
+        // applies) leaves the current skybox tracking untouched
+        bindings.skyboxAssetId = undefined
+    }
+}

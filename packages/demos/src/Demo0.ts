@@ -13,6 +13,7 @@ import {
 } from '@wheezy/engine'
 import { ArcBallCamera } from '@wheezy/engine/src/engine/core/cameras/ArcBallCamera'
 import { ArcBallController } from '@wheezy/engine/src/utils/ArcBallController'
+import { registerDefaultGizmos } from '@wheezy/editor/runtime'
 
 //This is supposed to demonstrate basic workflow
 export class Demo0 extends Scene implements IScene {
@@ -41,6 +42,7 @@ export class Demo0 extends Scene implements IScene {
 
     constructor() {
         super()
+        registerDefaultGizmos(this)
         this.camera = new ArcBallCamera({
             zFar: 1000,
             zNear: 0.1,

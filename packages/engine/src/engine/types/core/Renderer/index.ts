@@ -1,5 +1,5 @@
 import { type Vec3 } from 'wgpu-matrix'
-import { type IMesh } from '../Mesh'
+import { type IMesh, type ISkin } from '../Mesh'
 import { type IScene } from '../Scene'
 
 // must stay in sync with the OUT_* constants in lighting.wgsl
@@ -53,6 +53,12 @@ export interface IRenderer {
     releaseMesh: (mesh: IMesh, scene: IScene) => void
     /** releases every per-scene GPU resource the renderer tracks (scene disposal) */
     releaseScene: (scene: IScene) => void
+    /**
+     * releases one skin's joint-palette run and GPU views (single-model
+     * removal — `Scene.destroyGameObject` calls this for skins whose
+     * skeleton was destroyed)
+     */
+    releaseSkin: (skin: ISkin) => void
     /**
      * resizes the rendering viewport (device pixels): canvas backing store,
      * viewport-sized targets and bind groups, cluster grid, frame plan and

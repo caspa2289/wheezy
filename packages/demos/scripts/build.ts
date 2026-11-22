@@ -1,5 +1,5 @@
 import { $ } from 'bun'
-import wgslPlugin from './wgsl-plugin'
+import wgslPlugin from '../../../scripts/wgsl-plugin'
 
 await $`rm -rf dist`
 

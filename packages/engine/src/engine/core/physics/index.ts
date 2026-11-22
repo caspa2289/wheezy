@@ -1,6 +1,4 @@
 export * from './CollisionLayers'
 export * from './RigidBody'
 export * from './Collider'
-export * from './CharacterController'
 export * from './PhysicsSystem'
-export * from './PhysicsGizmo'
