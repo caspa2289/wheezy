@@ -36,4 +36,17 @@ export class ImageStorage implements IImageStorage {
     get images() {
         return this.#images
     }
+
+    dispose() {
+        // the same bitmap can sit behind several ids (the defaults share
+        // white) — close() on an already-closed bitmap throws, so dedupe
+        const closed = new Set<ImageBitmap>()
+        for (const bitmap of this.#images.values()) {
+            if (!closed.has(bitmap)) {
+                closed.add(bitmap)
+                bitmap.close()
+            }
+        }
+        this.#images.clear()
+    }
 }

@@ -12,6 +12,10 @@ export interface ICamera extends IGameObject {
     zFar: number
     zNear: number
     projectionMatrix: Mat4
+    /** vertical field of view in DEGREES — rebuilding the projection is cheap */
+    fov: number
+    /** rebuilds the projection for a new viewport size (device pixels) */
+    resize: (canvasWidth: number, canvasHeight: number) => void
 }
 
 export interface IPerspectiveCamera extends ICamera {

@@ -11,6 +11,12 @@ export const PhysicsLayer = {
     WORLD: 0x0002,
     PLAYER: 0x0004,
     DEBRIS: 0x0008,
+    /**
+     * tooling-only layer (visual editors): pick proxies and other editor
+     * helpers are members of EDITOR and filter EDITOR only, so editor ray
+     * picks never hit game colliders and game raycasts never hit proxies
+     */
+    EDITOR: 0x0010,
     /** every layer — the default mask for both membership and filter */
     ALL: 0xffff,
 } as const

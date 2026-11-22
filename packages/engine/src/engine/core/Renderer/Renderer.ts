@@ -9,8 +9,6 @@ import {
     type TRenderOutputSource,
     type TSkyboxBitmaps,
 } from '../../types'
-import { LightGizmo } from '../lights/LightGizmo'
-import { PhysicsGizmo } from '../physics/PhysicsGizmo'
 import { Profiler } from '../Profiler'
 import { BindGroupLayouts } from './BindGroupLayouts'
 import { Environment } from './Environment'
@@ -144,7 +142,85 @@ export class Renderer implements IRenderer {
         // the init ordering constraints are constructor dependencies now:
         // the IBL views exist before this group is built, and so do the
         // cluster buffers and the shadow-data buffer
-        this.#lightingShadowBindGroup = device.createBindGroup({
+        this.#lightingShadowBindGroup = this.#createLightingShadowBindGroup()
+
+        this.#passHandlers = {
+            geometry: this.#encodeGeometryPass,
+            shadow: this.#encodeShadowPass,
+            culling: this.#encodeCullingPass,
+            lighting: this.#encodeLightingPass,
+            skybox: this.#encodeSkyboxPass,
+            post: this.#encodePostPass,
+            fxaa: this.#encodeFxaaPass,
+        }
+
+        this.#framePlan.setOutputSource(this.#outputSource)
+
+        await this.#environment.setDefaultSkyBoxTexture()
+    }
+
+    public async setDefaultSkyBoxTexture() {
+        await this.#environment.setDefaultSkyBoxTexture()
+    }
+
+    public setSkyBoxTexture(bitmaps: TSkyboxBitmaps) {
+        this.#environment.setSkyBoxTexture(bitmaps)
+    }
+
+    public buildRenderPipeline(mesh: IMesh, scene: IScene) {
+        this.#meshGpuData.buildRenderPipeline(mesh, scene)
+    }
+
+    /**
+     * Releases one mesh's renderer-side GPU data (per-mesh buffers, anim-draw
+     * slot, morph block) and resets `isPipelineBuilt` so it can be rebuilt
+     * later. Called by `Scene.destroyGameObject`.
+     */
+    public releaseMesh(mesh: IMesh, scene: IScene) {
+        this.#meshGpuData.releaseMesh(scene, mesh)
+    }
+
+    /**
+     * Releases every remaining per-scene GPU resource the renderer tracks
+     * (mesh data entries and the scene's skinning palette runs) — the GPU
+     * half of `Scene.dispose`.
+     */
+    public releaseScene(scene: IScene) {
+        this.#meshGpuData.releaseScene(scene)
+    }
+
+    /**
+     * Resizes the rendering viewport (device pixels): backs the canvas at the
+     * new size, recreates every viewport-sized target and bind group, resizes
+     * the light-culling cluster grid, rebuilds the frame plan and the
+     * lighting bind group, and rebuilds the last rendered scene's active
+     * camera projection. Cameras of not-yet-rendered scenes must be
+     * constructed (or `resize`d) with the new canvas size by their creator.
+     */
+    public resize(width: number, height: number) {
+        const canvas = this.#context.canvas
+        if (width <= 0 || height <= 0) {
+            return
+        }
+        if (canvas.width === width && canvas.height === height) {
+            return
+        }
+        canvas.width = width
+        canvas.height = height
+
+        this.#targets.recreateViewportTargets()
+        this.#lightUploader.resize(width, height)
+        this.#lightingShadowBindGroup = this.#createLightingShadowBindGroup()
+        this.#framePlan.rebuild(this.#antiAliasing)
+        this.#frameScene?.camera.resize(width, height)
+    }
+
+    #createLightingShadowBindGroup(): GPUBindGroup {
+        // group 3 of the lighting pipeline: shadow atlas + comparison sampler +
+        // shadow data + cluster culling results + IBL, merged into one static
+        // bind group (maxBindGroups defaults to 4 and all four are in use).
+        // Rebuilt on resize — the cluster buffers are recreated there.
+        return this.#context.device.createBindGroup({
             label: 'shadow bind group',
             layout: this.#layouts.shadow,
             entries: [
@@ -172,32 +248,6 @@ export class Renderer implements IRenderer {
                 { binding: 8, resource: this.#targets.iblSampler },
             ],
         })
-
-        this.#passHandlers = {
-            geometry: this.#encodeGeometryPass,
-            shadow: this.#encodeShadowPass,
-            culling: this.#encodeCullingPass,
-            lighting: this.#encodeLightingPass,
-            skybox: this.#encodeSkyboxPass,
-            post: this.#encodePostPass,
-            fxaa: this.#encodeFxaaPass,
-        }
-
-        this.#framePlan.setOutputSource(this.#outputSource)
-
-        await this.#environment.setDefaultSkyBoxTexture()
-    }
-
-    public async setDefaultSkyBoxTexture() {
-        await this.#environment.setDefaultSkyBoxTexture()
-    }
-
-    public setSkyBoxTexture(bitmaps: TSkyboxBitmaps) {
-        this.#environment.setSkyBoxTexture(bitmaps)
-    }
-
-    public buildRenderPipeline(mesh: IMesh, scene: IScene) {
-        this.#meshGpuData.buildRenderPipeline(mesh, scene)
     }
 
     get device() {
@@ -268,16 +318,14 @@ export class Renderer implements IRenderer {
         // matrix — before the gizmos and all light consumers read them
         this.#lightUploader.resolvePoses(scene)
 
-        // attach/detach/re-pin the debug light gizmos before the traversal so
-        // a profiler-HUD toggle takes effect this frame (dev-only: the
-        // Profiler is disabled in production builds)
-        LightGizmo.sync(scene, Profiler.enabled && Profiler.gizmosEnabled)
-
-        // collider debug markers follow the same toggle pattern
-        PhysicsGizmo.sync(
-            scene,
-            Profiler.enabled && Profiler.colliderGizmosEnabled
-        )
+        // per-frame gizmo hooks (light/collider markers, editor overlays),
+        // run after the light poses resolve and before the traversal so
+        // attach/detach/re-pose takes effect this frame — the Scene base
+        // registers the engine's default syncers, scenes add their own
+        const gizmoSyncers = scene.gizmoSyncers
+        for (let i = 0; i < gizmoSyncers.length; i++) {
+            gizmoSyncers[i]!(scene)
+        }
 
         this.#frameScene = scene
 

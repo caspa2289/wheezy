@@ -84,4 +84,14 @@ export class CharacterController implements ICharacterController {
         this.grounded = this.#physics.moveCharacter(this, desiredTranslation)
         return this.grounded
     }
+
+    /**
+     * Destroys the backend controller. The body and collider components are
+     * NOT touched — destroy them separately if the character is being
+     * removed (`Scene.destroyGameObject` does; a lone controller `destroy`
+     * does not).
+     */
+    destroy() {
+        this.#physics.unregisterCharacterController(this)
+    }
 }

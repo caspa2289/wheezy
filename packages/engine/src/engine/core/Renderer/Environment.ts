@@ -32,12 +32,14 @@ export class Environment {
     #layouts: BindGroupLayouts
     #staging: StagingBuffers
 
-    #skyboxTexture!: GPUTexture
+    #skyboxTexture?: GPUTexture
     #skyboxCubeView!: GPUTextureView
     #skyboxSampler: GPUSampler
     #verticesBuffer: GPUBuffer
     #uniformBuffer: GPUBuffer
     #uniformBindGroup!: GPUBindGroup
+    /** the bitmaps currently uploaded — identical references skip the re-upload + re-prefilter */
+    #lastBitmaps?: TSkyboxBitmaps
 
     #iblEnvBG!: GPUBindGroup
     #iblIrradianceOutBG: GPUBindGroup
@@ -142,8 +144,20 @@ export class Environment {
     }
 
     setSkyBoxTexture(bitmaps: TSkyboxBitmaps) {
+        // assigning the same skybox again is free: the texture upload and the
+        // IBL prefilter dispatches are skipped when every bitmap matches by
+        // identity (scene reloads / editor mode switches reuse loaded assets)
+        if (
+            this.#lastBitmaps &&
+            this.#lastBitmaps.every((bitmap, i) => bitmap === bitmaps[i])
+        ) {
+            return
+        }
+        this.#lastBitmaps = bitmaps
+
         const device = this.#device
 
+        this.#skyboxTexture?.destroy()
         this.#skyboxTexture = device.createTexture({
             dimension: '2d',
             size: [bitmaps[0].width, bitmaps[0].height, 6],

@@ -11,6 +11,12 @@ export interface GLTFBufferData {
 export interface IMaterialTexture {
     view: GPUTextureView
     sampler: GPUSampler
+    /**
+     * the backing GPU texture when this entry owns one — destroyed on
+     * material/scene disposal (samplers have no destroy; shared 1×1 defaults
+     * may omit this)
+     */
+    texture?: GPUTexture
 }
 
 export interface IMaterial {

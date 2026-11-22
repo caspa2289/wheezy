@@ -13,6 +13,13 @@ const DT_TO_SECONDS = 0.1
 export class AnimationSystem implements IAnimationSystem {
     #active: IAnimator[] = []
 
+    /**
+     * Set false to freeze playback evaluation — `update` becomes a no-op
+     * (playheads hold; nothing is written to Transforms). Editors use this
+     * to keep animators from overwriting edited poses.
+     */
+    enabled = true
+
     register(animator: IAnimator) {
         if (this.#active.indexOf(animator) === -1) {
             this.#active.push(animator)
@@ -32,6 +39,9 @@ export class AnimationSystem implements IAnimationSystem {
 
     /** dt in engine units (frameDelta / 100), converted to clip seconds here */
     update(dt: number) {
+        if (!this.enabled) {
+            return
+        }
         const dtSeconds = dt * DT_TO_SECONDS
         const active = this.#active
         // backwards: an animator that finishes this frame unregisters itself
@@ -39,5 +49,10 @@ export class AnimationSystem implements IAnimationSystem {
         for (let i = active.length - 1; i >= 0; i--) {
             active[i]!.update(dtSeconds)
         }
+    }
+
+    /** scene teardown: drops every registered animator */
+    dispose() {
+        this.#active.length = 0
     }
 }

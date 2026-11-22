@@ -165,6 +165,11 @@ export class MeshGpuData {
         let skinParamsBindGroup: GPUBindGroup = this.#skinning.dummyBindGroup
         let jointsBuffer: GPUBuffer = this.#skinning.dummyJointsBuffer
         let weightsBuffer: GPUBuffer = this.#skinning.dummyWeightsBuffer
+        // owned per-mesh GPU buffers (undefined when the dummies are bound) —
+        // kept on the entry so releaseMesh can destroy exactly what this mesh
+        // allocated
+        let morphDeltasBuffer: GPUBuffer | undefined
+        let morphParamsBuffer: GPUBuffer | undefined
         if (skinning || morphCount > 0) {
             const slot = this.#skinning.allocateDrawSlot(
                 skinning ? mesh.skin!.paletteOffset : 0,
@@ -172,15 +177,18 @@ export class MeshGpuData {
             )
             if (slot >= 0) {
                 animSlotIndex = slot
+                if (morphCount > 0) {
+                    morphDeltasBuffer = this.#createMorphDeltasBuffer(
+                        mesh,
+                        scene
+                    )
+                    morphParamsBuffer = this.#skinning.createMeshParamsBuffer(
+                        mesh.morphTargets!.vertexCount
+                    )
+                }
                 skinParamsBindGroup = this.#skinning.createMeshBindGroup(
-                    morphCount > 0
-                        ? this.#createMorphDeltasBuffer(mesh, scene)
-                        : this.#skinning.dummyDeltasBuffer,
-                    morphCount > 0
-                        ? this.#skinning.createMeshParamsBuffer(
-                              mesh.morphTargets!.vertexCount
-                          )
-                        : this.#skinning.dummyParamsBuffer
+                    morphDeltasBuffer ?? this.#skinning.dummyDeltasBuffer,
+                    morphParamsBuffer ?? this.#skinning.dummyParamsBuffer
                 )
                 if (skinning) {
                     jointsBuffer = this.#createMeshBuffer(mesh.joints!, scene)
@@ -224,6 +232,8 @@ export class MeshGpuData {
             skinParamsBindGroup,
             animSlotIndex,
             morphBase,
+            morphDeltasBuffer,
+            morphParamsBuffer,
             // assigned per frame by the scene traversal
             nodeIndex: 0,
             materialSortId: this.#nextMaterialSortId++,
@@ -232,6 +242,53 @@ export class MeshGpuData {
 
         scene.meshRenderDataStorage.data.set(mesh.id, meshDataEntry)
         mesh.isPipelineBuilt = true
+    }
+
+    /**
+     * Releases one mesh's GPU data (per-mesh buffers, anim-draw slot, morph
+     * block) and drops its storage entry, so the mesh can be rebuilt later
+     * (`isPipelineBuilt` resets). Shared dummies and pipeline-variant caches
+     * are left alone. Called from `Scene.destroyGameObject`.
+     */
+    releaseMesh(scene: IScene, mesh: IMesh) {
+        this.#releaseEntry(scene, mesh.id)
+        mesh.isPipelineBuilt = false
+    }
+
+    /**
+     * Releases every remaining mesh entry of a scene and frees its skins'
+     * palette runs — the GPU half of `Scene.dispose`.
+     */
+    releaseScene(scene: IScene) {
+        for (const meshId of [...scene.meshRenderDataStorage.data.keys()]) {
+            this.#releaseEntry(scene, meshId)
+        }
+        this.#skinning.releaseSkins(scene.skins)
+    }
+
+    #releaseEntry(scene: IScene, meshId: string) {
+        const entry = scene.meshRenderDataStorage.data.get(meshId)
+        if (!entry) {
+            return
+        }
+        entry.positionsBuffer.destroy()
+        entry.indicesBuffer.destroy()
+        entry.textureCoordinatesBuffer.destroy()
+        entry.normalsBuffer.destroy()
+        entry.tangentsBuffer.destroy()
+        entry.materialParamsBuffer.destroy()
+        // joints/weights point at the shared zero dummies for unskinned meshes
+        if (entry.jointsBuffer !== this.#skinning.dummyJointsBuffer) {
+            entry.jointsBuffer.destroy()
+        }
+        if (entry.weightsBuffer !== this.#skinning.dummyWeightsBuffer) {
+            entry.weightsBuffer.destroy()
+        }
+        entry.morphDeltasBuffer?.destroy()
+        entry.morphParamsBuffer?.destroy()
+        this.#skinning.releaseDrawSlot(entry.animSlotIndex)
+        this.#skinning.releaseMorphBlock(entry.morphBase)
+        scene.meshRenderDataStorage.data.delete(meshId)
     }
 
     /**

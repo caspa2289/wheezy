@@ -46,6 +46,19 @@ export interface IRenderer {
     init: () => Promise<void>
     render: (dt: number, scene: IScene) => void
     buildRenderPipeline: (mesh: IMesh, scene: IScene) => void
+    /**
+     * releases one mesh's renderer-side GPU data and resets its
+     * `isPipelineBuilt` (mesh removal / GameObject destruction)
+     */
+    releaseMesh: (mesh: IMesh, scene: IScene) => void
+    /** releases every per-scene GPU resource the renderer tracks (scene disposal) */
+    releaseScene: (scene: IScene) => void
+    /**
+     * resizes the rendering viewport (device pixels): canvas backing store,
+     * viewport-sized targets and bind groups, cluster grid, frame plan and
+     * the last rendered scene's active camera projection
+     */
+    resize: (width: number, height: number) => void
     setSkyBoxTexture: (bitmaps: TSkyboxBitmaps) => void
     setDefaultSkyBoxTexture: () => Promise<void>
 }

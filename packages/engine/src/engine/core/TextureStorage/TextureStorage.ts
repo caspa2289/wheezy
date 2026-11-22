@@ -41,4 +41,10 @@ export class TextureStorage implements ITextureStorage {
             imageId: DEFAULT_IMAGE_IDS.occlusion,
         }
     }
+
+    dispose() {
+        // the registry holds id references only — GPU textures are owned by
+        // the materials (destroyed in MaterialStorage.dispose)
+        this.#textures.clear()
+    }
 }

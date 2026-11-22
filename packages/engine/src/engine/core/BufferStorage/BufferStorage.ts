@@ -6,4 +6,8 @@ export class BufferStorage implements IBufferStorage {
     get buffers() {
         return this.#buffers
     }
+
+    dispose() {
+        this.#buffers.clear()
+    }
 }

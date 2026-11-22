@@ -1,6 +1,6 @@
 import { type Mat4, mat4, vec3, type Vec3 } from 'wgpu-matrix'
 import { type ICamera } from '../../../types/core/Camera'
-import { type ITransform } from '../../../types'
+import { type ITransform, type IPropertySchema } from '../../../types'
 import { GameObject } from '../../GameObject'
 import { Transform } from '../../Transform'
 
@@ -29,6 +29,9 @@ export class Camera extends GameObject implements ICamera {
     #zFar: number
     #zNear: number
     #aspectRatio: number
+    #fovRadians = (2 * Math.PI) / 5
+    #canvasWidth: number
+    #canvasHeight: number
     #projectionMatrix
 
     constructor(props: ICameraProps) {
@@ -42,12 +45,49 @@ export class Camera extends GameObject implements ICamera {
 
         this.#zFar = props?.zFar ?? 1000
         this.#zNear = props?.zNear ?? 0.1
+        this.#canvasWidth = props.canvasWidth
+        this.#canvasHeight = props.canvasHeight
         this.#aspectRatio = props.canvasWidth / props.canvasHeight
         this.#projectionMatrix = mat4.perspective(
-            (2 * Math.PI) / 5,
+            this.#fovRadians,
             this.#aspectRatio,
             this.#zNear,
             this.#zFar
+        )
+    }
+
+    /** vertical field of view in DEGREES (default 72°) */
+    get fov() {
+        return (this.#fovRadians * 180) / Math.PI
+    }
+
+    set fov(degrees: number) {
+        this.#fovRadians = (degrees * Math.PI) / 180
+        this.#rebuildProjection()
+    }
+
+    /**
+     * Rebuilds the projection for a new viewport size (device pixels) —
+     * `Renderer.resize` calls this on the active camera; cameras created
+     * later read the canvas size from their props as usual.
+     */
+    resize(canvasWidth: number, canvasHeight: number) {
+        if (canvasWidth <= 0 || canvasHeight <= 0) {
+            return
+        }
+        this.#canvasWidth = canvasWidth
+        this.#canvasHeight = canvasHeight
+        this.#aspectRatio = canvasWidth / canvasHeight
+        this.#rebuildProjection()
+    }
+
+    #rebuildProjection() {
+        mat4.perspective(
+            this.#fovRadians,
+            this.#aspectRatio,
+            this.#zNear,
+            this.#zFar,
+            this.#projectionMatrix
         )
     }
 
@@ -119,5 +159,44 @@ export class Camera extends GameObject implements ICamera {
         // Transform's own position setter copies 4 elements (Vec4) — routing
         // a Vec3 through it would write NaN into w; write xyz in place
         vec3.copy(value, this.#transform.position)
+    }
+
+    /**
+     * Editor-inspector schemas (same shape as `IComponent.describe` — a
+     * camera is a GameObject, not a component). `fov` is editable; the
+     * projection extents are construction-only and read-only here.
+     */
+    describe(): IPropertySchema[] {
+        return [
+            {
+                key: 'fov',
+                label: 'Field of view (°)',
+                kind: 'number',
+                min: 1,
+                max: 179,
+                get: () => this.fov,
+                set: (value) => {
+                    this.fov = value as number
+                },
+            },
+            {
+                key: 'zNear',
+                label: 'Near plane',
+                kind: 'number',
+                get: () => this.zNear,
+            },
+            {
+                key: 'zFar',
+                label: 'Far plane',
+                kind: 'number',
+                get: () => this.zFar,
+            },
+            {
+                key: 'aspectRatio',
+                label: 'Aspect ratio',
+                kind: 'number',
+                get: () => this.aspectRatio,
+            },
+        ]
     }
 }

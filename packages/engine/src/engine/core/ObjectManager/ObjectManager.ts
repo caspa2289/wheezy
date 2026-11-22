@@ -116,6 +116,21 @@ export class ObjectManager implements IObjectManager {
         )
 
         this.#objectPositions.set(child.id, newPosition)
+        // the moved subtree keeps its relative structure, but every
+        // descendant's recorded path now routes through the new parent —
+        // rewrite them all, or their records go stale (resolveWorldMatrix
+        // would silently fall back to local matrices and later
+        // reparent/destroy calls on descendants would throw)
+        this.#refreshDescendantPositions(newPosition)
+    }
+
+    #refreshDescendantPositions(position: SceneTreePosition) {
+        const node = this.#sceneTree.getNodeContentAt(position)
+        node?.children?.forEach((_content, childId) => {
+            const childPosition = [...position, childId]
+            this.#objectPositions.set(childId, childPosition)
+            this.#refreshDescendantPositions(childPosition)
+        })
     }
 
     public destroyObject(gameObject: IGameObject) {

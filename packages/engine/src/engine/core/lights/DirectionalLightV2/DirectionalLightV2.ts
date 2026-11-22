@@ -1,4 +1,5 @@
 import { type Mat4, vec3, type Vec3 } from 'wgpu-matrix'
+import { type IPropertySchema } from '../../../types'
 import {
     type ILightSourceV2,
     type ILightSourceV2Props,
@@ -71,6 +72,22 @@ export class DirectionalLightV2
 
     override get gizmoPosition(): Vec3 {
         return WORLD_ORIGIN
+    }
+
+    override describe(): IPropertySchema[] {
+        return [
+            ...super.describe(),
+            {
+                key: 'direction',
+                label: 'Direction',
+                kind: 'vec3',
+                get: () => vec3.clone(this.direction),
+                // the property setter normalizes
+                set: (value) => {
+                    this.direction = value as Vec3
+                },
+            },
+        ]
     }
 
     fillLightData(dst: Float32Array, offset: number) {

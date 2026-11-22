@@ -1,6 +1,10 @@
 import { mat4, type Mat4, vec3, type Vec3 } from 'wgpu-matrix'
 import { Component } from '../../Component'
-import { EntityTypes, type IGameObject } from '../../../types'
+import {
+    EntityTypes,
+    type IGameObject,
+    type IPropertySchema,
+} from '../../../types'
 
 export enum LIGHT_SOURCE_TYPES {
     directional = 'directional',
@@ -39,6 +43,13 @@ export interface ILightSourceV2 {
      * LightUploader; the shadow-caster and range pad slots are patched after.
      */
     fillLightData: (dst: Float32Array, offset: number) => void
+
+    /**
+     * detaches the light from its GameObject (Component contract). Scene
+     * light-array removal and gizmo release are handled by
+     * `Scene.destroyGameObject`/`Scene.dispose`.
+     */
+    destroy: () => void
 }
 
 export interface ILightSourceV2Props {
@@ -78,6 +89,31 @@ export abstract class LightSourceV2
 
     updateWorldPose(parentWorld: Mat4) {
         mat4.copy(parentWorld, this.parentWorld)
+    }
+
+    /** editor-inspector schemas: the shared color/intensity surface */
+    override describe(): IPropertySchema[] {
+        return [
+            {
+                key: 'color',
+                label: 'Color',
+                kind: 'color',
+                get: () => vec3.clone(this.color),
+                set: (value) => {
+                    vec3.copy(value as Vec3, this.color)
+                },
+            },
+            {
+                key: 'intensity',
+                label: 'Intensity',
+                kind: 'number',
+                min: 0,
+                get: () => this.intensity,
+                set: (value) => {
+                    this.intensity = value as number
+                },
+            },
+        ]
     }
 
     abstract fillLightData(dst: Float32Array, offset: number): void

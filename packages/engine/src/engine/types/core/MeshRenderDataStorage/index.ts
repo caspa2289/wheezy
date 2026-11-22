@@ -1,5 +1,10 @@
 export interface IMeshRenderDataStorage {
     data: Map<string, IMeshRenderData>
+    /**
+     * scene teardown: clears the registry — the GPU objects behind the
+     * entries are destroyed by `Renderer.releaseScene` before this runs
+     */
+    dispose: () => void
 }
 
 export interface IMeshRenderData {
@@ -30,6 +35,10 @@ export interface IMeshRenderData {
     animSlotIndex: number
     /** block of this mesh in the shared morph-weights buffer; -1 without morph targets */
     morphBase: number
+    /** this mesh's morph-deltas storage buffer (undefined without morph targets) — destroyed on release */
+    morphDeltasBuffer?: GPUBuffer
+    /** this mesh's morph params uniform (undefined without morph targets) — destroyed on release */
+    morphParamsBuffer?: GPUBuffer
     /**
      * slot of this mesh's node world matrix in the shared node-matrices
      * storage buffer — reassigned every frame by the scene traversal; draws

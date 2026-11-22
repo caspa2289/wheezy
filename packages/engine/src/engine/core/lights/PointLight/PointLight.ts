@@ -1,4 +1,5 @@
 import { type Mat4, vec3, type Vec3 } from 'wgpu-matrix'
+import { type IPropertySchema } from '../../../types'
 import {
     type ILightSourceV2,
     type ILightSourceV2Props,
@@ -65,5 +66,50 @@ export class PointLight extends LightSourceV2 implements IPointLight {
 
     override get gizmoPosition(): Vec3 {
         return this.worldPosition
+    }
+
+    override describe(): IPropertySchema[] {
+        return [
+            ...super.describe(),
+            {
+                key: 'position',
+                label: 'Position',
+                kind: 'vec3',
+                get: () => vec3.clone(this.position),
+                set: (value) => {
+                    vec3.copy(value as Vec3, this.position)
+                },
+            },
+            {
+                key: 'attenuationConstant',
+                label: 'Attenuation constant',
+                kind: 'number',
+                min: 0,
+                get: () => this.attenuationConstant,
+                set: (value) => {
+                    this.attenuationConstant = value as number
+                },
+            },
+            {
+                key: 'attenuationLinear',
+                label: 'Attenuation linear',
+                kind: 'number',
+                min: 0,
+                get: () => this.attenuationLinear,
+                set: (value) => {
+                    this.attenuationLinear = value as number
+                },
+            },
+            {
+                key: 'attenuationExponential',
+                label: 'Attenuation exponential',
+                kind: 'number',
+                min: 0,
+                get: () => this.attenuationExponential,
+                set: (value) => {
+                    this.attenuationExponential = value as number
+                },
+            },
+        ]
     }
 }

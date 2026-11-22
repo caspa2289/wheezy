@@ -1,9 +1,11 @@
 import { mat4, vec3, type Vec3, vec4 } from 'wgpu-matrix'
 import {
+    EntityTypes,
     type GLTFAccessor,
     type IGameObject,
     type IMaterial,
     type IMaterialTexture,
+    type IMesh,
     type IScene,
 } from '../../../types'
 import { GameObject } from '../../GameObject'
@@ -57,6 +59,8 @@ interface GizmoParts {
     cone?: IGameObject
     coneTransform?: Transform
     attached: boolean
+    /** the light's own 1×1 emissive texture — destroyed with the parts */
+    emissiveTexture?: GPUTexture
 }
 
 /**
@@ -290,7 +294,10 @@ export class LightGizmo {
     ): GizmoParts {
         const geometry = this.#ensureGeometry(scene)
         // one material shared by both parts of this light
-        const material = this.#createMaterial(renderer.device, light.color)
+        const { material, emissiveTexture } = this.#createMaterial(
+            renderer.device,
+            light.color
+        )
 
         const sphere = new GameObject()
         const sphereTransform = new Transform(sphere)
@@ -310,7 +317,7 @@ export class LightGizmo {
         ).castShadow = false
         light.gizmo = sphere
 
-        const parts: GizmoParts = { sphere, attached: false }
+        const parts: GizmoParts = { sphere, attached: false, emissiveTexture }
 
         if (withCone) {
             const cone = new GameObject()
@@ -460,16 +467,29 @@ export class LightGizmo {
         return geometry
     }
 
-    static #createMaterial(device: GPUDevice, color: Vec3): IMaterial {
-        const white = (this.#white ??= {
-            view: this.#createSolidTexture(device, [255, 255, 255, 255]),
-            sampler: device.createSampler({
-                magFilter: 'nearest',
-                minFilter: 'nearest',
-            }),
-        })
+    static #createMaterial(
+        device: GPUDevice,
+        color: Vec3
+    ): { material: IMaterial; emissiveTexture: GPUTexture } {
+        const white = (this.#white ??= (() => {
+            const solid = this.#createSolidTexture(device, [255, 255, 255, 255])
+            return {
+                view: solid.view,
+                sampler: device.createSampler({
+                    magFilter: 'nearest',
+                    minFilter: 'nearest',
+                }),
+            }
+        })())
 
-        return {
+        const emissive = this.#createSolidTexture(device, [
+            Math.round((color[0] ?? 0) * GIZMO_EMISSION * 255),
+            Math.round((color[1] ?? 0) * GIZMO_EMISSION * 255),
+            Math.round((color[2] ?? 0) * GIZMO_EMISSION * 255),
+            255,
+        ])
+
+        const material: IMaterial = {
             name: 'light gizmo material',
             // albedo = the light's color, so scene lights shade the marker like
             // any mesh; the emissive texture below is the floor that keeps it
@@ -488,21 +508,17 @@ export class LightGizmo {
             normalTexture: white,
             occlusionTexture: white,
             emissiveTexture: {
-                view: this.#createSolidTexture(device, [
-                    Math.round((color[0] ?? 0) * GIZMO_EMISSION * 255),
-                    Math.round((color[1] ?? 0) * GIZMO_EMISSION * 255),
-                    Math.round((color[2] ?? 0) * GIZMO_EMISSION * 255),
-                    255,
-                ]),
+                view: emissive.view,
                 sampler: white.sampler,
             },
         }
+        return { material, emissiveTexture: emissive.texture }
     }
 
     static #createSolidTexture(
         device: GPUDevice,
         rgba: number[]
-    ): GPUTextureView {
+    ): { view: GPUTextureView; texture: GPUTexture } {
         const texture = device.createTexture({
             label: 'light gizmo texture',
             size: [1, 1, 1],
@@ -518,6 +534,40 @@ export class LightGizmo {
             { bytesPerRow: 4 },
             [1, 1, 1]
         )
-        return texture.createView()
+        return { view: texture.createView(), texture }
+    }
+
+    /**
+     * Releases one light's gizmo parts — called when the light is destroyed
+     * (the parts hang under `scene.root`, OUTSIDE the destroyed object's
+     * subtree, so subtree teardown does not cover them). Destroys the
+     * marker GameObjects, their mesh GPU data and the light's emissive
+     * texture; the per-scene shared geometry buffers stay (other lights use
+     * them; `Scene.dispose` clears them with the buffer storage). Safe for
+     * lights that never got gizmo parts.
+     */
+    public static releaseLight(scene: IScene, light: ILightSourceV2) {
+        const parts = this.#parts.get(light)
+        if (!parts) {
+            return
+        }
+        this.#parts.delete(light)
+        light.gizmo = undefined
+
+        const destroyPart = (part: IGameObject) => {
+            const mesh = part.getComponent(EntityTypes.mesh) as
+                IMesh | undefined
+            if (mesh) {
+                renderer.releaseMesh(mesh, scene)
+            }
+            if (scene.objectManager.getObjectPath(part)) {
+                scene.objectManager.destroyObject(part)
+            }
+        }
+        destroyPart(parts.sphere)
+        if (parts.cone) {
+            destroyPart(parts.cone)
+        }
+        parts.emissiveTexture?.destroy()
     }
 }

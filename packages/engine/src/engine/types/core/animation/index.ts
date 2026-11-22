@@ -131,4 +131,11 @@ export interface IAnimationSystem {
     update: (dt: number) => void
     register: (animator: IAnimator) => void
     unregister: (animator: IAnimator) => void
+    /**
+     * set false to freeze playback evaluation — `update` becomes a no-op.
+     * Editors use this to keep animators from overwriting edited poses.
+     */
+    enabled: boolean
+    /** scene teardown: drops every registered animator */
+    dispose: () => void
 }

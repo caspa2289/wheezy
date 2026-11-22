@@ -136,6 +136,12 @@ export interface ICharacterController {
     /** internal: backend handle, undefined until created */
     handle?: TCharacterControllerHandle
     move: (desiredTranslation: Vec3) => boolean
+    /**
+     * destroys the backend controller (the body/collider components are not
+     * touched — `Scene.destroyGameObject` handles those, `PhysicsSystem.
+     * dispose` destroys any remaining controllers)
+     */
+    destroy: () => void
 }
 
 export interface IPhysicsSystem {
@@ -159,6 +165,28 @@ export interface IPhysicsSystem {
     setBodyPose: (body: IRigidBody, matrix: Mat4) => void
     /** internal: backing for RigidBody.sleeping */
     isSleeping: (body: IRigidBody) => boolean
+    /**
+     * set false to freeze the simulation — `update` becomes a no-op (no
+     * stepping, events or pose sync). Editors use this to hold bodies in
+     * place while a scene is being edited.
+     */
+    enabled: boolean
+    /**
+     * detaches a body (and the Collider components on its GameObject) from
+     * the simulation and destroys the backend objects; destroyed bodies
+     * emit no Exit events
+     */
+    unregisterBody: (body: IRigidBody) => void
+    /** detaches a collider and destroys its backend object */
+    unregisterCollider: (collider: ICollider) => void
+    /**
+     * detaches a character controller and destroys its backend object —
+     * controllers are not components, so GameObject teardown does not pick
+     * them up automatically (`dispose` destroys any that remain)
+     */
+    unregisterCharacterController: (controller: ICharacterController) => void
+    /** scene teardown: unregisters everything and destroys the backend world */
+    dispose: () => void
     /**
      * Contact listeners, fired once per frame after the last substep in
      * deterministic drain order. `Stay` fires for every pair still touching

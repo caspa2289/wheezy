@@ -37,10 +37,31 @@ export interface IScene {
     animations: IAnimationSystem
     /** rigid-body physics director — stepped once per frame after the animations */
     physics: IPhysicsSystem
+    /**
+     * Per-frame gizmo sync hooks, run by the renderer after light world poses
+     * resolve and before the traversal (attach/detach/re-pose takes effect
+     * the same frame). The `Scene` base registers the engine's light and
+     * collider gizmo syncers; scenes may push their own (editor overlays) or
+     * clear the list.
+     */
+    gizmoSyncers: Array<(scene: IScene) => void>
 
     init: () => Promise<void>
     uploadModel: (props: ISceneUploadModelProps) => Promise<IGameObject>
     onRender: (dt: number) => void
+    /**
+     * destroys a GameObject and its whole subtree: every component's
+     * `destroy()` (reverse registration order — physics/animation
+     * unregistration, GPU mesh data release), then the scene-tree records
+     */
+    destroyGameObject: (gameObject: IGameObject) => void
+    /**
+     * full scene teardown: destroys every GameObject, releases the scene's
+     * GPU/storage resources (mesh buffers, textures, bitmaps, skinning
+     * slots) and disposes the physics world and animation registry. The
+     * scene must not be the active `engine.scene` while disposing.
+     */
+    dispose: () => void
 }
 
 export interface ISceneProps {

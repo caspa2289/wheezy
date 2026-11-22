@@ -65,6 +65,7 @@ export class SkinningUploader {
     #jointIds = new Set<EntityID>()
     #frameJointIndices = new Map<EntityID, number>()
     #skinsSynced = -1
+    #skinsSyncScene?: IScene
 
     #skinViews = new Map<ISkin, SkinGpuViews>()
     #activeSkins: ISkin[] = []
@@ -74,6 +75,10 @@ export class SkinningUploader {
     #nextPaletteJoint = 0
     #nextMorphBlock = 0
     #nextDrawSlot = 0
+    /** freed palette runs (sorted by offset), reusable by registerSkin */
+    #freePaletteRuns: Array<{ offset: number; count: number }> = []
+    #freeMorphBlocks: number[] = []
+    #freeDrawSlots: number[] = []
     #paletteWarned = false
     #morphWarned = false
     #slotWarned = false
@@ -164,21 +169,40 @@ export class SkinningUploader {
 
     /**
      * Assigns the skin's run of palette slots and prepares the per-joint
-     * matrix views. Leaves paletteOffset at -1 when the palette is full.
+     * matrix views. Freed runs are reused first-fit (split when larger);
+     * leaves paletteOffset at -1 when the palette is full.
      */
     registerSkin(skin: ISkin) {
-        if (this.#nextPaletteJoint + skin.jointCount > MAX_SKIN_JOINTS) {
-            if (!this.#paletteWarned) {
-                this.#paletteWarned = true
-                console.warn(
-                    `wheezy: joint palette exceeds ${MAX_SKIN_JOINTS} joints — overflowing skins render unskinned`
-                )
+        const jointCount = skin.jointCount
+        let runIndex = -1
+        for (let i = 0; i < this.#freePaletteRuns.length; i++) {
+            if (this.#freePaletteRuns[i]!.count >= jointCount) {
+                runIndex = i
+                break
             }
-            return
         }
-
-        skin.paletteOffset = this.#nextPaletteJoint
-        this.#nextPaletteJoint += skin.jointCount
+        if (runIndex >= 0) {
+            const run = this.#freePaletteRuns[runIndex]!
+            skin.paletteOffset = run.offset
+            if (run.count > jointCount) {
+                run.offset += jointCount
+                run.count -= jointCount
+            } else {
+                this.#freePaletteRuns.splice(runIndex, 1)
+            }
+        } else {
+            if (this.#nextPaletteJoint + jointCount > MAX_SKIN_JOINTS) {
+                if (!this.#paletteWarned) {
+                    this.#paletteWarned = true
+                    console.warn(
+                        `wheezy: joint palette exceeds ${MAX_SKIN_JOINTS} joints — overflowing skins render unskinned`
+                    )
+                }
+                return
+            }
+            skin.paletteOffset = this.#nextPaletteJoint
+            this.#nextPaletteJoint += jointCount
+        }
 
         const ibm: Float32Array[] = []
         const dst: Float32Array[] = []
@@ -207,6 +231,10 @@ export class SkinningUploader {
 
     /** assigns a morph-weights block; -1 when full */
     allocateMorphBlock(): number {
+        const freed = this.#freeMorphBlocks.pop()
+        if (freed !== undefined) {
+            return freed
+        }
         if (this.#nextMorphBlock >= MAX_MORPH_MESHES) {
             if (!this.#morphWarned) {
                 this.#morphWarned = true
@@ -219,22 +247,32 @@ export class SkinningUploader {
         return this.#nextMorphBlock++
     }
 
+    /** returns a morph-weights block for reuse (mesh/scene release) */
+    releaseMorphBlock(base: number) {
+        if (base >= 0) {
+            this.#freeMorphBlocks.push(base)
+        }
+    }
+
     /**
      * Allocates a dynamic-offset anim-draw slot for one mesh and writes its
-     * { palette_base, morph_base }; -1 when full.
+     * { palette_base, morph_base }; -1 when full. Freed slots are reused.
      */
     allocateDrawSlot(paletteBase: number, morphBase: number): number {
-        if (this.#nextDrawSlot >= MAX_ANIM_DRAW_SLOTS) {
-            if (!this.#slotWarned) {
-                this.#slotWarned = true
-                console.warn(
-                    `wheezy: more than ${MAX_ANIM_DRAW_SLOTS} skinned/morph meshes — overflowing meshes render unskinned`
-                )
+        let slot = this.#freeDrawSlots.pop()
+        if (slot === undefined) {
+            if (this.#nextDrawSlot >= MAX_ANIM_DRAW_SLOTS) {
+                if (!this.#slotWarned) {
+                    this.#slotWarned = true
+                    console.warn(
+                        `wheezy: more than ${MAX_ANIM_DRAW_SLOTS} skinned/morph meshes — overflowing meshes render unskinned`
+                    )
+                }
+                return -1
             }
-            return -1
+            slot = this.#nextDrawSlot++
         }
 
-        const slot = this.#nextDrawSlot++
         this.#slotData[0] = paletteBase
         this.#slotData[1] = morphBase
         this.#device.queue.writeBuffer(
@@ -243,6 +281,53 @@ export class SkinningUploader {
             this.#slotData
         )
         return slot
+    }
+
+    /** returns a draw slot for reuse (slot 0 is the reserved dummy) */
+    releaseDrawSlot(slot: number) {
+        if (slot > 0) {
+            this.#freeDrawSlots.push(slot)
+        }
+    }
+
+    /**
+     * Frees a skin's palette run and GPU views (model/scene release) — the
+     * run goes back to the free list for later skins, and paletteOffset
+     * resets to -1 so a re-registration allocates again.
+     */
+    releaseSkin(skin: ISkin) {
+        this.#skinViews.delete(skin)
+        this.#missingJointWarned.delete(skin)
+        if (skin.paletteOffset < 0) {
+            return
+        }
+        const freed = { offset: skin.paletteOffset, count: skin.jointCount }
+        skin.paletteOffset = -1
+
+        // insert sorted by offset, then merge adjacent runs
+        const runs = this.#freePaletteRuns
+        let index = 0
+        while (index < runs.length && runs[index]!.offset < freed.offset) {
+            index++
+        }
+        runs.splice(index, 0, freed)
+        const next = runs[index + 1]
+        if (next && freed.offset + freed.count === next.offset) {
+            freed.count += next.count
+            runs.splice(index + 1, 1)
+        }
+        const prev = runs[index - 1]
+        if (prev && prev.offset + prev.count === freed.offset) {
+            prev.count += freed.count
+            runs.splice(index, 1)
+        }
+    }
+
+    /** frees every skin of a scene (called from `Renderer.releaseScene`) */
+    releaseSkins(skins: ISkin[]) {
+        for (const skin of skins) {
+            this.releaseSkin(skin)
+        }
     }
 
     /** per-mesh morph params uniform ({ vertex_count, pad }) */
@@ -294,7 +379,14 @@ export class SkinningUploader {
         this.#activeMorphs.length = 0
         this.#frameJointIndices.clear()
 
-        if (scene.skins.length !== this.#skinsSynced) {
+        // rebuild the joint-id set when the frame's scene changes (editors
+        // swap scenes) or its skin list grows — a length-only check would
+        // miss a swap between scenes with equally many skins
+        if (
+            scene !== this.#skinsSyncScene ||
+            scene.skins.length !== this.#skinsSynced
+        ) {
+            this.#skinsSyncScene = scene
             this.#skinsSynced = scene.skins.length
             this.#jointIds.clear()
             for (const skin of scene.skins) {

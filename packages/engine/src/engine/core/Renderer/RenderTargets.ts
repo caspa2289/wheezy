@@ -12,31 +12,43 @@ import {
 
 /**
  * All render targets and their views: the deferred G-buffer, the HDR/LDR post
- * targets, the shadow atlas and the IBL convolution targets. Everything here
- * is created once at init (no resize support — the canvas size is fixed), and
- * the bind groups that reference *only* these targets live here too.
+ * targets, the shadow atlas and the IBL convolution targets. The shadow atlas
+ * and IBL targets are fixed-size and created once; the viewport-sized targets
+ * (G-buffer, HDR/LDR) and the bind groups referencing them are recreated by
+ * `recreateViewportTargets()` when the renderer resizes.
  */
 export class RenderTargets {
     readonly swapChainFormat: GPUTextureFormat
     readonly depthTextureFormat: GPUTextureFormat
 
-    // --- G-buffer (geometry pass MRT + depth) ---
-    readonly albedo: GPUTextureView
-    readonly normal: GPUTextureView
-    readonly depth: GPUTextureView
-    readonly metallicRoughness: GPUTextureView
-    readonly emission: GPUTextureView
-    /** linear HDR target of the lighting pass; the skybox composites into it too */
-    readonly litColor: GPUTextureView
-    /** tonemapped LDR result the FXAA pass reads (luma in .a) */
-    readonly postColor: GPUTextureView
+    #device: GPUDevice
+    #context: RendererContext
+    #layouts: BindGroupLayouts
 
-    // --- shadow atlas ---
+    // --- G-buffer (geometry pass MRT + depth) — viewport-sized ---
+    #albedo!: GPUTextureView
+    #normal!: GPUTextureView
+    #depth!: GPUTextureView
+    #metallicRoughness!: GPUTextureView
+    #emission!: GPUTextureView
+    /** linear HDR target of the lighting pass; the skybox composites into it too */
+    #litColor!: GPUTextureView
+    /** tonemapped LDR result the FXAA pass reads (luma in .a) */
+    #postColor!: GPUTextureView
+    /** the textures behind the views above — destroyed on recreation */
+    #viewportTextures: GPUTexture[] = []
+
+    // --- bind groups over the viewport targets (recreated with them) ---
+    #gBufferBindGroup!: GPUBindGroup
+    #postBindGroup!: GPUBindGroup
+    #fxaaBindGroup!: GPUBindGroup
+
+    // --- shadow atlas (fixed size) ---
     readonly shadowAtlasTexture: GPUTexture
     readonly shadowAtlasView: GPUTextureView
     readonly shadowDepthSampler: GPUSampler
 
-    // --- image-based lighting targets (contents rewritten by Environment) ---
+    // --- image-based lighting targets (fixed size; contents rewritten by Environment) ---
     readonly iblIrradianceTexture: GPUTexture
     readonly iblPrefilteredTexture: GPUTexture
     readonly iblBrdfLutTexture: GPUTexture
@@ -50,11 +62,6 @@ export class RenderTargets {
 
     readonly fxaaSampler: GPUSampler
 
-    // --- bind groups over the targets above (all static) ---
-    readonly gBufferBindGroup: GPUBindGroup
-    readonly postBindGroup: GPUBindGroup
-    readonly fxaaBindGroup: GPUBindGroup
-
     constructor(
         device: GPUDevice,
         context: RendererContext,
@@ -62,31 +69,9 @@ export class RenderTargets {
     ) {
         this.swapChainFormat = context.swapChainFormat
         this.depthTextureFormat = context.depthTextureFormat
-
-        const createTextureView = (format?: GPUTextureFormat) =>
-            device
-                .createTexture({
-                    size: [context.canvas.width, context.canvas.height],
-                    usage:
-                        GPUTextureUsage.RENDER_ATTACHMENT |
-                        GPUTextureUsage.TEXTURE_BINDING,
-                    format: format ?? context.swapChainFormat,
-                })
-                .createView()
-
-        this.depth = createTextureView(context.depthTextureFormat)
-        this.normal = createTextureView('rgba16float')
-        this.albedo = createTextureView()
-        this.emission = createTextureView()
-        this.metallicRoughness = createTextureView()
-        // HDR target of the lighting pass, consumed by the tonemapping post pass.
-        // Not part of the geometry MRT set, so it does not count against
-        // maxColorAttachmentBytesPerSample; rgba16float keeps intensities above 1.
-        this.litColor = createTextureView(HDR_TARGET_FORMAT)
-        // tonemapped LDR result: the FXAA pass reads this (luma in .a) and writes
-        // the swapchain. Skipped when anti-aliasing is off — the tonemap pass then
-        // targets the swapchain directly.
-        this.postColor = createTextureView()
+        this.#device = device
+        this.#context = context
+        this.#layouts = layouts
 
         this.shadowAtlasTexture = device.createTexture({
             label: 'shadowDepthTexture',
@@ -155,30 +140,106 @@ export class RenderTargets {
             minFilter: 'linear',
         })
 
-        // static — G-buffer views never change (no resize support)
-        this.gBufferBindGroup = device.createBindGroup({
+        this.recreateViewportTargets()
+    }
+
+    get albedo() {
+        return this.#albedo
+    }
+    get normal() {
+        return this.#normal
+    }
+    get depth() {
+        return this.#depth
+    }
+    get metallicRoughness() {
+        return this.#metallicRoughness
+    }
+    get emission() {
+        return this.#emission
+    }
+    get litColor() {
+        return this.#litColor
+    }
+    get postColor() {
+        return this.#postColor
+    }
+    get gBufferBindGroup() {
+        return this.#gBufferBindGroup
+    }
+    get postBindGroup() {
+        return this.#postBindGroup
+    }
+    get fxaaBindGroup() {
+        return this.#fxaaBindGroup
+    }
+
+    /**
+     * Recreates every viewport-sized target and the bind groups referencing
+     * them at the context canvas's current size, destroying the previous
+     * textures. Callers must rebuild anything that cached the old views
+     * (FramePlan descriptors, the renderer's lighting bind group is NOT
+     * affected — it only references fixed-size targets).
+     */
+    recreateViewportTargets() {
+        const device = this.#device
+        const context = this.#context
+        const layouts = this.#layouts
+
+        for (const texture of this.#viewportTextures) {
+            texture.destroy()
+        }
+        this.#viewportTextures.length = 0
+
+        const createTextureView = (format?: GPUTextureFormat) => {
+            const texture = device.createTexture({
+                size: [context.canvas.width, context.canvas.height],
+                usage:
+                    GPUTextureUsage.RENDER_ATTACHMENT |
+                    GPUTextureUsage.TEXTURE_BINDING,
+                format: format ?? context.swapChainFormat,
+            })
+            this.#viewportTextures.push(texture)
+            return texture.createView()
+        }
+
+        this.#depth = createTextureView(context.depthTextureFormat)
+        this.#normal = createTextureView('rgba16float')
+        this.#albedo = createTextureView()
+        this.#emission = createTextureView()
+        this.#metallicRoughness = createTextureView()
+        // HDR target of the lighting pass, consumed by the tonemapping post pass.
+        // Not part of the geometry MRT set, so it does not count against
+        // maxColorAttachmentBytesPerSample; rgba16float keeps intensities above 1.
+        this.#litColor = createTextureView(HDR_TARGET_FORMAT)
+        // tonemapped LDR result: the FXAA pass reads this (luma in .a) and writes
+        // the swapchain. Skipped when anti-aliasing is off — the tonemap pass then
+        // targets the swapchain directly.
+        this.#postColor = createTextureView()
+
+        this.#gBufferBindGroup = device.createBindGroup({
             label: 'gBuffer bindgroup',
             layout: layouts.gBuffer,
             entries: [
-                { binding: 0, resource: this.albedo },
-                { binding: 1, resource: this.normal },
-                { binding: 2, resource: this.metallicRoughness },
-                { binding: 3, resource: this.emission },
-                { binding: 4, resource: this.depth },
+                { binding: 0, resource: this.#albedo },
+                { binding: 1, resource: this.#normal },
+                { binding: 2, resource: this.#metallicRoughness },
+                { binding: 3, resource: this.#emission },
+                { binding: 4, resource: this.#depth },
             ],
         })
 
-        this.postBindGroup = device.createBindGroup({
+        this.#postBindGroup = device.createBindGroup({
             label: 'post bind group',
             layout: layouts.post,
-            entries: [{ binding: 0, resource: this.litColor }],
+            entries: [{ binding: 0, resource: this.#litColor }],
         })
 
-        this.fxaaBindGroup = device.createBindGroup({
+        this.#fxaaBindGroup = device.createBindGroup({
             label: 'fxaa bind group',
             layout: layouts.fxaa,
             entries: [
-                { binding: 0, resource: this.postColor },
+                { binding: 0, resource: this.#postColor },
                 { binding: 1, resource: this.fxaaSampler },
             ],
         })

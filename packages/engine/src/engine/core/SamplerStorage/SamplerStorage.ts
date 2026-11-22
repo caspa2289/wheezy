@@ -22,4 +22,9 @@ export class SamplerStorage implements ISamplerStorage {
     get samplers() {
         return this.#samplers
     }
+
+    dispose() {
+        // GPUSampler has no destroy — dropping the references is the teardown
+        this.#samplers.clear()
+    }
 }

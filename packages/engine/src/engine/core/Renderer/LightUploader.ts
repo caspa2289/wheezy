@@ -51,18 +51,19 @@ const SPOT_RANGE_SLOT = 7
 export class LightUploader {
     readonly lightsBindGroup: GPUBindGroup
     readonly cullLightsBindGroup: GPUBindGroup
-    readonly clusterComputeBindGroup: GPUBindGroup
-    readonly clusterCountsBuffer: GPUBuffer
-    readonly clusterIndicesBuffer: GPUBuffer
-    readonly clusterTilesX: number
-    readonly clusterTilesY: number
-    readonly clusterCount: number
+    #clusterComputeBindGroup: GPUBindGroup
+    #clusterCountsBuffer: GPUBuffer
+    #clusterIndicesBuffer: GPUBuffer
+    #clusterTilesX: number
+    #clusterTilesY: number
+    #clusterCount: number
 
     /** derived influence radius per point/spot light, indexed by position in the scene arrays */
     readonly pointRanges = new Float32Array(MAX_POINT_LIGHTS)
     readonly spotRanges = new Float32Array(MAX_SPOT_LIGHTS)
 
     #device: GPUDevice
+    #layouts: BindGroupLayouts
     #staging: StagingBuffers
     #directionalLightsBuffer: GPUBuffer
     #pointLightsBuffer: GPUBuffer
@@ -80,26 +81,16 @@ export class LightUploader {
         canvas: HTMLCanvasElement
     ) {
         this.#device = device
+        this.#layouts = layouts
         this.#staging = staging
 
-        // grid sized from the canvas (fixed at init — no resize support, same
-        // as the G-buffer)
-        this.clusterTilesX = Math.ceil(canvas.width / CLUSTER_TILE_SIZE)
-        this.clusterTilesY = Math.ceil(canvas.height / CLUSTER_TILE_SIZE)
-        this.clusterCount =
-            this.clusterTilesX * this.clusterTilesY * CLUSTER_DEPTH_SLICES
+        this.#clusterTilesX = Math.ceil(canvas.width / CLUSTER_TILE_SIZE)
+        this.#clusterTilesY = Math.ceil(canvas.height / CLUSTER_TILE_SIZE)
+        this.#clusterCount =
+            this.#clusterTilesX * this.#clusterTilesY * CLUSTER_DEPTH_SLICES
 
-        this.clusterCountsBuffer = device.createBuffer({
-            label: 'cluster light counts',
-            size: this.clusterCount * 4,
-            usage: GPUBufferUsage.STORAGE,
-        })
-
-        this.clusterIndicesBuffer = device.createBuffer({
-            label: 'cluster light indices',
-            size: this.clusterCount * CLUSTER_MAX_LIGHTS * 4,
-            usage: GPUBufferUsage.STORAGE,
-        })
+        this.#clusterCountsBuffer = this.#createClusterCountsBuffer()
+        this.#clusterIndicesBuffer = this.#createClusterIndicesBuffer()
 
         this.#cullLightsBuffer = device.createBuffer({
             label: 'cull lights buffer',
@@ -131,17 +122,7 @@ export class LightUploader {
             ],
         })
 
-        this.clusterComputeBindGroup = device.createBindGroup({
-            label: 'cluster compute bind group',
-            layout: layouts.clusterCompute,
-            entries: [
-                { binding: 0, resource: { buffer: this.clusterCountsBuffer } },
-                {
-                    binding: 1,
-                    resource: { buffer: this.clusterIndicesBuffer },
-                },
-            ],
-        })
+        this.#clusterComputeBindGroup = this.#createClusterComputeBindGroup()
 
         // static: the light buffers are persistent, and the shader loops are
         // bounded by the counts in the view params, not by the buffer sizes
@@ -159,8 +140,81 @@ export class LightUploader {
         })
     }
 
+    get clusterTilesX() {
+        return this.#clusterTilesX
+    }
+
+    get clusterTilesY() {
+        return this.#clusterTilesY
+    }
+
+    get clusterCount() {
+        return this.#clusterCount
+    }
+
+    get clusterCountsBuffer() {
+        return this.#clusterCountsBuffer
+    }
+
+    get clusterIndicesBuffer() {
+        return this.#clusterIndicesBuffer
+    }
+
+    get clusterComputeBindGroup() {
+        return this.#clusterComputeBindGroup
+    }
+
+    /**
+     * Resizes the froxel grid for a new canvas size: recreates the cluster
+     * storage buffers and their compute bind group. Callers referencing the
+     * cluster buffers in their own bind groups (the renderer's lighting/shadow
+     * group) must rebuild them afterwards.
+     */
+    resize(canvasWidth: number, canvasHeight: number) {
+        this.#clusterTilesX = Math.ceil(canvasWidth / CLUSTER_TILE_SIZE)
+        this.#clusterTilesY = Math.ceil(canvasHeight / CLUSTER_TILE_SIZE)
+        this.#clusterCount =
+            this.#clusterTilesX * this.#clusterTilesY * CLUSTER_DEPTH_SLICES
+
+        this.#clusterCountsBuffer.destroy()
+        this.#clusterIndicesBuffer.destroy()
+        this.#clusterCountsBuffer = this.#createClusterCountsBuffer()
+        this.#clusterIndicesBuffer = this.#createClusterIndicesBuffer()
+        this.#clusterComputeBindGroup = this.#createClusterComputeBindGroup()
+    }
+
+    #createClusterCountsBuffer() {
+        return this.#device.createBuffer({
+            label: 'cluster light counts',
+            size: this.#clusterCount * 4,
+            usage: GPUBufferUsage.STORAGE,
+        })
+    }
+
+    #createClusterIndicesBuffer() {
+        return this.#device.createBuffer({
+            label: 'cluster light indices',
+            size: this.#clusterCount * CLUSTER_MAX_LIGHTS * 4,
+            usage: GPUBufferUsage.STORAGE,
+        })
+    }
+
+    #createClusterComputeBindGroup() {
+        return this.#device.createBindGroup({
+            label: 'cluster compute bind group',
+            layout: this.#layouts.clusterCompute,
+            entries: [
+                { binding: 0, resource: { buffer: this.#clusterCountsBuffer } },
+                {
+                    binding: 1,
+                    resource: { buffer: this.#clusterIndicesBuffer },
+                },
+            ],
+        })
+    }
+
     get cullingWorkgroups() {
-        return Math.ceil(this.clusterCount / 64)
+        return Math.ceil(this.#clusterCount / 64)
     }
 
     /**

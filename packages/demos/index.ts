@@ -113,7 +113,7 @@ const setScene = async (index: number) => {
 }
 
 const run = async () => {
-    await initEngine({ canvas })
+    await initEngine({ canvas, autoResize: true })
 
     initDebugControls()
 }

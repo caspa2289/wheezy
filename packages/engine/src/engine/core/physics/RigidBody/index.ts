@@ -2,6 +2,7 @@ import { type Mat4, type Vec3 } from 'wgpu-matrix'
 import {
     EntityTypes,
     type IGameObject,
+    type IPropertySchema,
     type IPhysicsSystem,
     type IRigidBody,
     type IRigidBodyProps,
@@ -59,5 +60,36 @@ export class RigidBody
     /** true while the backend has the body asleep (settled, not simulated) */
     get sleeping(): boolean {
         return this.#physics.isSleeping(this)
+    }
+
+    /**
+     * editor-inspector schemas — the body type is fixed at creation (the
+     * backend has no in-place type switch), so everything here is read-only
+     */
+    override describe(): IPropertySchema[] {
+        return [
+            {
+                key: 'bodyType',
+                label: 'Body type',
+                kind: 'select',
+                options: ['dynamic', 'kinematic', 'static'],
+                get: () => this.bodyType,
+            },
+            {
+                key: 'sleeping',
+                label: 'Sleeping',
+                kind: 'boolean',
+                get: () => this.sleeping,
+            },
+        ]
+    }
+
+    /**
+     * unregisters the body (and this GameObject's colliders) from the
+     * physics world and detaches from the GameObject
+     */
+    override destroy() {
+        this.#physics.unregisterBody(this)
+        super.destroy()
     }
 }

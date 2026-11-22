@@ -61,6 +61,13 @@ export class PhysicsSystem implements IPhysicsSystem {
     #accumulator = 0
     #gravity: Vec3 = vec3.create(0, -9.81, 0)
 
+    /**
+     * Set false to freeze the simulation — `update` becomes a no-op (no
+     * stepping, events or pose sync; the accumulator stops too). Editors
+     * use this to hold bodies in place while a scene is being edited.
+     */
+    enabled = true
+
     #bodies: IRigidBody[] = []
     #colliders: ICollider[] = []
     #pendingBodies: IRigidBody[] = []
@@ -77,6 +84,8 @@ export class PhysicsSystem implements IPhysicsSystem {
     #bodyWorldScale = new Map<TRigidBodyHandle, number>()
     /** handles known to be asleep at the end of the previous update */
     #sleeping = new Set<TRigidBodyHandle>()
+    /** live character-controller backend handles (for dispose teardown) */
+    #controllerHandles = new Set<TCharacterControllerHandle>()
 
     #enterListeners: TPhysicsContactCallback[] = []
     #stayListeners: TPhysicsContactCallback[] = []
@@ -169,6 +178,111 @@ export class PhysicsSystem implements IPhysicsSystem {
         )
     }
 
+    /**
+     * Detaches a collider from the simulation and destroys its backend
+     * object. Safe before init (drops the pending registration) and after
+     * the body is gone (no-op on a cleared handle).
+     */
+    unregisterCollider(collider: ICollider) {
+        const pendingIndex = this.#pendingColliders.indexOf(collider)
+        if (pendingIndex !== -1) {
+            this.#pendingColliders.splice(pendingIndex, 1)
+        }
+        if (collider.handle !== undefined && this.#ready) {
+            this.#backend.destroyCollider(collider.handle)
+        }
+        collider.handle = undefined
+        const index = this.#colliders.indexOf(collider)
+        if (index !== -1) {
+            this.#colliders.splice(index, 1)
+        }
+    }
+
+    /**
+     * Detaches a body from the simulation: destroys the Collider components
+     * on its GameObject first (the backend removes them with the body, but
+     * the façade handles and maps must be released per collider), then the
+     * backend body. Destroyed bodies emit no Exit events — their pair-table
+     * entries are dropped silently. Safe before init (drops the pending
+     * registration).
+     */
+    unregisterBody(body: IRigidBody) {
+        for (const collider of body.parent.getComponents(
+            EntityTypes.collider
+        )) {
+            this.unregisterCollider(collider)
+        }
+        const pendingIndex = this.#pendingBodies.indexOf(body)
+        if (pendingIndex !== -1) {
+            this.#pendingBodies.splice(pendingIndex, 1)
+        }
+        const handle = body.handle
+        if (handle !== undefined && this.#ready) {
+            this.#backend.destroyBody(handle)
+            this.#bodyOwners.delete(handle)
+            this.#bodyWorldScale.delete(handle)
+            this.#sleeping.delete(handle)
+            for (const [key, set] of this.#activePairs) {
+                if (key === handle) {
+                    this.#activePairs.delete(key)
+                } else if (set.delete(handle) && set.size === 0) {
+                    this.#activePairs.delete(key)
+                }
+            }
+        }
+        body.handle = undefined
+        const index = this.#bodies.indexOf(body)
+        if (index !== -1) {
+            this.#bodies.splice(index, 1)
+        }
+    }
+
+    /**
+     * Detaches a character controller and destroys its backend object.
+     * The controller is NOT a component — GameObject teardown does not pick
+     * it up automatically; `dispose` destroys any that remain.
+     */
+    unregisterCharacterController(controller: ICharacterController) {
+        const handle = controller.handle
+        if (handle === undefined) {
+            return
+        }
+        if (this.#ready) {
+            this.#backend.destroyCharacterController(handle)
+        }
+        this.#controllerHandles.delete(handle)
+        controller.handle = undefined
+    }
+
+    /**
+     * Scene teardown: unregisters every collider and body, destroys the
+     * remaining character controllers, drops all event bookkeeping and
+     * destroys the backend world. `init()` can recreate it.
+     */
+    dispose() {
+        for (const collider of [...this.#colliders]) {
+            this.unregisterCollider(collider)
+        }
+        for (const body of [...this.#bodies]) {
+            this.unregisterBody(body)
+        }
+        if (this.#ready) {
+            for (const handle of this.#controllerHandles) {
+                this.#backend.destroyCharacterController(handle)
+            }
+        }
+        this.#controllerHandles.clear()
+        this.#pendingColliders.length = 0
+        this.#pendingBodies.length = 0
+        this.#activePairs.clear()
+        this.#accumulator = 0
+        this.#hasStepped = false
+        if (this.#ready) {
+            this.#backend.destroyWorld()
+            this.#ready = false
+        }
+    }
+
     onCollisionEnter(callback: TPhysicsContactCallback) {
         return subscribe(this.#enterListeners, callback)
     }
@@ -221,7 +335,9 @@ export class PhysicsSystem implements IPhysicsSystem {
                 'Wheezy physics: character controllers need the physics world — create them after scene.init() resolved'
             )
         }
-        return this.#backend.createCharacterController(options ?? {})
+        const handle = this.#backend.createCharacterController(options ?? {})
+        this.#controllerHandles.add(handle)
+        return handle
     }
 
     moveCharacter(
@@ -267,7 +383,7 @@ export class PhysicsSystem implements IPhysicsSystem {
 
     /** dt in engine units (frameDelta / 100), converted to seconds here */
     update(dt: number) {
-        if (!this.#ready || this.#bodies.length === 0) {
+        if (!this.#ready || !this.enabled || this.#bodies.length === 0) {
             return
         }
 

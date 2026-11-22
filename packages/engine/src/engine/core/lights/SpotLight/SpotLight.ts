@@ -1,4 +1,5 @@
 import { type Mat4, vec3, type Vec3 } from 'wgpu-matrix'
+import { type IPropertySchema } from '../../../types'
 import {
     type ILightSourceV2,
     type ILightSourceV2Props,
@@ -118,5 +119,76 @@ export class SpotLight extends LightSourceV2 implements ISpotLight {
 
     override get gizmoPosition(): Vec3 {
         return this.worldPosition
+    }
+
+    override describe(): IPropertySchema[] {
+        return [
+            ...super.describe(),
+            {
+                key: 'position',
+                label: 'Position',
+                kind: 'vec3',
+                get: () => vec3.clone(this.position),
+                set: (value) => {
+                    vec3.copy(value as Vec3, this.position)
+                },
+            },
+            {
+                key: 'direction',
+                label: 'Direction',
+                kind: 'vec3',
+                get: () => vec3.clone(this.direction),
+                // the plain property setter does NOT normalize — pointAt does;
+                // inspector edits go through normalize to keep the cone test sane
+                set: (value) => {
+                    this.direction = vec3.normalize(value as Vec3)
+                },
+            },
+            {
+                key: 'cutoff',
+                label: 'Cone half-angle (°)',
+                kind: 'number',
+                min: 0,
+                max: (SPOT_MAX_CONE_HALF_ANGLE * 180) / Math.PI,
+                // the property stores cos(half-angle) — present the authored
+                // degrees (setter clamps to SPOT_MAX_CONE_HALF_ANGLE)
+                get: () =>
+                    (Math.acos(Math.min(1, Math.max(-1, this.cutoff))) * 180) /
+                    Math.PI,
+                set: (value) => {
+                    this.cutoff = value as number
+                },
+            },
+            {
+                key: 'attenuationConstant',
+                label: 'Attenuation constant',
+                kind: 'number',
+                min: 0,
+                get: () => this.attenuationConstant,
+                set: (value) => {
+                    this.attenuationConstant = value as number
+                },
+            },
+            {
+                key: 'attenuationLinear',
+                label: 'Attenuation linear',
+                kind: 'number',
+                min: 0,
+                get: () => this.attenuationLinear,
+                set: (value) => {
+                    this.attenuationLinear = value as number
+                },
+            },
+            {
+                key: 'attenuationExponential',
+                label: 'Attenuation exponential',
+                kind: 'number',
+                min: 0,
+                get: () => this.attenuationExponential,
+                set: (value) => {
+                    this.attenuationExponential = value as number
+                },
+            },
+        ]
     }
 }

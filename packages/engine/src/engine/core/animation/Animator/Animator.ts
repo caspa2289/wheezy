@@ -9,6 +9,7 @@ import {
     type IGameObject,
     type IMesh,
     type IPlayAnimationOptions,
+    type IPropertySchema,
     type ITransform,
     type TAnimationMask,
 } from '../../../types'
@@ -744,6 +745,36 @@ export class Animator
         } else {
             this.#system.unregister(this)
         }
+    }
+
+    /** unregisters from the AnimationSystem and detaches from the GameObject */
+    override destroy() {
+        this.#setRegistered(false)
+        super.destroy()
+    }
+
+    /** editor-inspector schemas — playback state, read-only */
+    override describe(): IPropertySchema[] {
+        return [
+            {
+                key: 'playing',
+                label: 'Playing',
+                kind: 'boolean',
+                get: () => this.playing,
+            },
+            {
+                key: 'paused',
+                label: 'Paused',
+                kind: 'boolean',
+                get: () => this.paused,
+            },
+            {
+                key: 'clips',
+                label: 'Clip count',
+                kind: 'number',
+                get: () => this.clips.size,
+            },
+        ]
     }
 }
 

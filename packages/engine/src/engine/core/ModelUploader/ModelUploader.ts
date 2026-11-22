@@ -179,7 +179,13 @@ export class ModelUploader {
 
         textureView = imageTexture.createView()
 
-        return { view: textureView, sampler: textureSampler }
+        // the texture is kept alongside the view so material/scene disposal
+        // can destroy it (a view alone cannot)
+        return {
+            view: textureView,
+            sampler: textureSampler,
+            texture: imageTexture,
+        }
     }
 
     static #uploadMaterials(
