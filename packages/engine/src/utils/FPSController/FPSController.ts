@@ -1,16 +1,34 @@
 import { mat4, vec3 } from 'wgpu-matrix'
-import { type IGameObject } from '../../engine/types'
+import { type ICharacterController, type IGameObject } from '../../engine/types'
 import { Stuff } from '../Stuff'
 
 export interface FPSControllerProps {
     canvas: HTMLCanvasElement
     gameObject: IGameObject
+    /**
+     * Optional physics binding (root-body mode): when set, movement is swept
+     * through the CharacterController against the physics world — gravity,
+     * jumping (Space while grounded), sliding along obstacles — instead of
+     * free flight, and the GameObject's position comes from the physics pose
+     * sync (the controller only writes mouse-look rotation itself). The
+     * GameObject needs a kinematic RigidBody + Collider; see CharacterController.
+     */
+    character?: ICharacterController
 }
 
 // per-frame scratch: the yaw/pitch rotation and one axis vector reused for
 // all three basis columns
 const scratchRotation = mat4.create()
 const scratchAxis = vec3.create()
+// grounded-mode scratch: yaw-only rotation, wish velocity and the swept delta
+const scratchYawRotation = mat4.create()
+const scratchWish = vec3.create()
+const scratchDesired = vec3.create()
+
+/** engine dt (frameDelta / 100) to real seconds — the engine-wide convention */
+const DT_TO_SECONDS = 0.1
+/** small downward bias while grounded so the ground probe stays in contact */
+const GROUNDED_BIAS = -0.001
 
 //FIXME: refactor when input controller is in place
 
@@ -34,12 +52,23 @@ export class FPSController {
     frictionCoefficient = 0.99
     rotationSpeed = 0.05
 
+    /** physics binding; assign after construction to switch fly → grounded */
+    character?: ICharacterController
+    /** grounded mode: gravity in world units/s² and jump launch speed */
+    gravity = -9.81
+    jumpSpeed = 4
+    /** grounded mode: result of the last character move */
+    grounded = false
+
+    #verticalVelocity = 0
+
     canvas: HTMLCanvasElement
     gameObject: IGameObject
 
     constructor(props: FPSControllerProps) {
         this.canvas = props.canvas
         this.gameObject = props.gameObject
+        this.character = props.character
 
         // adopt the object's current orientation (e.g. from pointAt) so the
         // first update() doesn't snap it back to yaw/pitch zero
@@ -139,6 +168,11 @@ export class FPSController {
             scratchRotation
         )
 
+        if (this.character) {
+            this.#updateGrounded(transform, deltaTime)
+            return
+        }
+
         const targetVelocity = vec3.create()
         const deltaRight = this.#getSign(this.moveRight, this.moveLeft)
         const deltaBack = this.#getSign(this.moveBack, this.moveForward)
@@ -166,5 +200,53 @@ export class FPSController {
         mat4.copy(scratchRotation, transform.matrix)
         vec3.addScaled(position, this.velocity, deltaTime, position)
         vec3.copy(position, transform.position)
+    }
+
+    /**
+     * Grounded mode (root-body): mouse-look rotation goes into the Transform
+     * (keeping the position column — the physics sync owns it and writes the
+     * simulated pose later this frame, after `move` has fed the kinematic
+     * target). Horizontal wish direction uses yaw only (pitch never pulls the
+     * character off the ground); Space jumps while grounded; gravity is
+     * integrated in real seconds.
+     */
+    #updateGrounded(transform: IGameObject['transform'], deltaTime: number) {
+        const dtSeconds = deltaTime * DT_TO_SECONDS
+
+        // rotation only — preserve the physics-synced position column
+        const position = vec3.copy(transform.position)
+        mat4.copy(scratchRotation, transform.matrix)
+        vec3.copy(position, transform.position)
+
+        const deltaRight = this.#getSign(this.moveRight, this.moveLeft)
+        const deltaBack = this.#getSign(this.moveBack, this.moveForward)
+        mat4.rotationY(this.yaw, scratchYawRotation)
+        vec3.zero(scratchWish)
+        mat4.getAxis(scratchYawRotation, 0, scratchAxis)
+        vec3.addScaled(scratchWish, scratchAxis, deltaRight, scratchWish)
+        mat4.getAxis(scratchYawRotation, 2, scratchAxis)
+        vec3.addScaled(scratchWish, scratchAxis, deltaBack, scratchWish)
+        if (deltaRight !== 0 || deltaBack !== 0) {
+            vec3.normalize(scratchWish, scratchWish)
+        }
+
+        if (this.moveUp && this.grounded) {
+            this.#verticalVelocity = this.jumpSpeed
+        }
+        this.#verticalVelocity += this.gravity * dtSeconds
+
+        vec3.mulScalar(
+            scratchWish,
+            this.movementSpeed * dtSeconds,
+            scratchDesired
+        )
+        scratchDesired[1] =
+            this.#verticalVelocity * dtSeconds +
+            (this.grounded && this.#verticalVelocity <= 0 ? GROUNDED_BIAS : 0)
+
+        this.grounded = this.character!.move(scratchDesired)
+        if (this.grounded && this.#verticalVelocity < 0) {
+            this.#verticalVelocity = 0
+        }
     }
 }

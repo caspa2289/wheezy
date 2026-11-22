@@ -4,7 +4,7 @@ export enum EntityTypes {
     material = 'material',
     transform = 'transform',
     collider = 'collider',
-    physicsObject = 'physicsObject',
+    rigidBody = 'rigidBody',
     light = 'light',
     animator = 'animator',
 }

@@ -6,6 +6,7 @@ import {
     type IComponent,
     type IGameObject,
     type ITransform,
+    type TComponentOfType,
 } from '../../types'
 import { Entity } from '../Entity'
 
@@ -40,23 +41,11 @@ export class GameObject
             return this.#transform
         }
 
-        // for-of, not spread+find: the renderer traversal reads this per node
-        // per frame and must not allocate
-        for (const component of this.components.values()) {
-            if (component.type === EntityTypes.transform) {
-                return component as ITransform
-            }
-        }
-        return undefined as unknown as ITransform
+        return this.getComponent(EntityTypes.transform) as ITransform
     }
 
     get animator(): IAnimator | undefined {
-        for (const component of this.components.values()) {
-            if (component.type === EntityTypes.animator) {
-                return component as IAnimator
-            }
-        }
-        return undefined
+        return this.getComponent(EntityTypes.animator)
     }
 
     public addComponent(component: IComponent<EntityTypes>) {
@@ -65,6 +54,31 @@ export class GameObject
 
     public removeComponent(id: EntityID) {
         this.#components.delete(id)
+    }
+
+    public getComponent<T extends EntityTypes>(
+        type: T
+    ): TComponentOfType<T> | undefined {
+        // for-of, not spread+find: the renderer traversal reads components
+        // per node per frame and must not allocate
+        for (const component of this.#components.values()) {
+            if (component.type === type) {
+                return component as TComponentOfType<T>
+            }
+        }
+        return undefined
+    }
+
+    public getComponents<T extends EntityTypes>(
+        type: T
+    ): TComponentOfType<T>[] {
+        const result: TComponentOfType<T>[] = []
+        for (const component of this.#components.values()) {
+            if (component.type === type) {
+                result.push(component as TComponentOfType<T>)
+            }
+        }
+        return result
     }
 
     /**

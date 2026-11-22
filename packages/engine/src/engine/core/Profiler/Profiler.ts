@@ -3,6 +3,7 @@ export const PROFILER_METRICS = [
     'frame',
     'sceneUpdate',
     'animation',
+    'physics',
     'uploads',
     'traverse',
     'encode',
@@ -27,6 +28,7 @@ const AVERAGE_WINDOW_MS = 10_000
 const HUD_UPDATE_INTERVAL_MS = 500
 const STORAGE_KEY = 'wheezy-profiler'
 const GIZMOS_STORAGE_KEY = 'wheezy-profiler-gizmos'
+const COLLIDER_GIZMOS_STORAGE_KEY = 'wheezy-profiler-collider-gizmos'
 
 const isProduction = (): boolean => {
     try {
@@ -64,10 +66,23 @@ const resolveGizmosEnabled = (): boolean => {
     }
 }
 
+// collider gizmos follow the same dev-default-on rule
+const resolveColliderGizmosEnabled = (): boolean => {
+    if (isProduction()) return false
+
+    try {
+        return localStorage.getItem(COLLIDER_GIZMOS_STORAGE_KEY) !== 'off'
+    } catch {
+        return true
+    }
+}
+
 class ProfilerImpl {
     public enabled: boolean
     /** toggles the per-light debug gizmos (see LightGizmo); HUD checkbox below */
     public gizmosEnabled: boolean
+    /** toggles the per-collider debug gizmos (see PhysicsGizmo); HUD checkbox below */
+    public colliderGizmosEnabled: boolean
 
     #samples = new Map<ProfilerMetric, Sample[]>()
     #hud?: HTMLDivElement
@@ -80,6 +95,7 @@ class ProfilerImpl {
     constructor() {
         this.enabled = resolveEnabled()
         this.gizmosEnabled = resolveGizmosEnabled()
+        this.colliderGizmosEnabled = resolveColliderGizmosEnabled()
         if (this.enabled) {
             ;(window as any).WheezyProfiler = this
         }
@@ -90,6 +106,19 @@ class ProfilerImpl {
 
         try {
             localStorage.setItem(GIZMOS_STORAGE_KEY, enabled ? 'on' : 'off')
+        } catch {
+            // storage unavailable (private mode etc.), toggle stays session-only
+        }
+    }
+
+    public setColliderGizmosEnabled(enabled: boolean) {
+        this.colliderGizmosEnabled = enabled
+
+        try {
+            localStorage.setItem(
+                COLLIDER_GIZMOS_STORAGE_KEY,
+                enabled ? 'on' : 'off'
+            )
         } catch {
             // storage unavailable (private mode etc.), toggle stays session-only
         }
@@ -242,9 +271,24 @@ class ProfilerImpl {
         gizmoRow.appendChild(gizmoCheckbox)
         gizmoRow.appendChild(document.createTextNode('light gizmos'))
 
+        // collider gizmos toggle (drives PhysicsGizmo.sync via Renderer.render)
+        const colliderGizmoRow = document.createElement('label')
+        colliderGizmoRow.style.cssText =
+            'display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;margin-top:2px'
+        const colliderGizmoCheckbox = document.createElement('input')
+        colliderGizmoCheckbox.type = 'checkbox'
+        colliderGizmoCheckbox.checked = this.colliderGizmosEnabled
+        colliderGizmoCheckbox.style.cursor = 'pointer'
+        colliderGizmoCheckbox.addEventListener('change', () => {
+            this.setColliderGizmosEnabled(colliderGizmoCheckbox.checked)
+        })
+        colliderGizmoRow.appendChild(colliderGizmoCheckbox)
+        colliderGizmoRow.appendChild(document.createTextNode('collider gizmos'))
+
         container.appendChild(titleBar)
         container.appendChild(table)
         container.appendChild(gizmoRow)
+        container.appendChild(colliderGizmoRow)
         document.body.appendChild(container)
 
         this.#hud = container

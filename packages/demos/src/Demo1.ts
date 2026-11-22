@@ -1,9 +1,13 @@
 import {
     AnimationDebugger,
+    CharacterController,
+    Collider,
     GameObject,
     type IGameObject,
     type IScene,
     PerspectiveCamera,
+    PhysicsLayer,
+    RigidBody,
     Scene,
     SpotLight,
     type TSkyboxBitmaps,
@@ -11,9 +15,9 @@ import {
     WheezyGLBLoader,
     renderer,
 } from '@wheezy/engine'
-import { ArcBallController } from '@wheezy/engine/src/utils/ArcBallController'
 import { FPSController } from '@wheezy/engine/src/utils/FPSController'
 import { vec3, vec4 } from 'wgpu-matrix'
+import { setupPhysicsCrates } from './PhysicsCrates'
 
 const WALL_SCALE = 6
 // raw POSITION max.z, which the node rotation turns into world +Y
@@ -79,8 +83,13 @@ export class Demo1 extends Scene implements IScene {
         new Transform(this.#flashlightOffset)
 
         new Transform(this.#player)
-        this.#player.transform.position = vec4.create(-8, 0, 0, 1)
+        // spawn just above the physics ground slab (top at y = -4, capsule
+        // half-height 0.9) — the character controller settles it the rest of
+        // the way down
+        this.#player.transform.position = vec4.create(-8, 2, 0, 1)
         this.#flashlightOffset.transform.translate(vec3.create(0, -2, -2))
+
+        console.log(this.#player.components)
 
         this.#player.pointAt(HELMET_POSITION)
         this.objectManager.addObject(this.#player, this.root)
@@ -95,6 +104,38 @@ export class Demo1 extends Scene implements IScene {
 
     public override async init() {
         await super.init()
+
+        // grounded FPS rig (root-body mode): the player GameObject gets a
+        // kinematic capsule swept by the character controller — physics owns
+        // the position (pose sync), the FPSController keeps writing mouse-look
+        // rotation. DEBRIS is filtered out so the ghost crate never blocks or
+        // gets shoved by the player. Created after super.init(): the physics
+        // world must exist for the controller.
+        new RigidBody(this.#player, this.physics, { type: 'kinematic' })
+        new Collider(this.#player, this.physics, {
+            shape: { type: 'capsule', halfHeight: 5, radius: 0.4 },
+            layers: {
+                membership: PhysicsLayer.PLAYER,
+                filter: PhysicsLayer.ALL & ~PhysicsLayer.DEBRIS,
+            },
+        })
+        this.#controller.character = new CharacterController(
+            this.#player,
+            this.physics,
+            {
+                autostep: { maxHeight: 0.45, minWidth: 0.2 },
+                // snapToGround deliberately NOT enabled: combined with the
+                // grounded frame's small downward push it sinks the character
+                // ~0.003/frame (see .qwen/confirmed-issues.md)
+                applyImpulsesToDynamicBodies: true,
+            }
+        )
+        // dev-only hook for headless verification of the grounded controller
+        ;(globalThis as Record<string, unknown>).__wheezyFPSDemo = {
+            player: this.#player,
+            controller: this.#controller,
+            scene: this,
+        }
 
         const modelData = await WheezyGLBLoader.loadFromUrl(
             'static/models/Wall.glb'
@@ -128,6 +169,11 @@ export class Demo1 extends Scene implements IScene {
         )
 
         await this.#setupSkinnedModels()
+
+        // rigid-body sandbox: a static ground slab + a column of crates and
+        // a sphere that fall and stack on it (physics steps after animation,
+        // see .qwen/proposals/physics-plan.md)
+        setupPhysicsCrates(this)
 
         this.#setupLights()
         await this.#setupSkyBox()

@@ -10,5 +10,10 @@ export interface IObjectManager {
     getObjectPath: (gameObject: IGameObject) => SceneTreePosition | null
     /** ancestors' transforms × the object's own, written into dst */
     resolveWorldMatrix: (gameObject: IGameObject, dst: Mat4) => Mat4
+    /**
+     * the object's parent world matrix (ancestors only, own transform
+     * excluded), written into dst; identity for root-level objects
+     */
+    resolveParentWorldMatrix: (gameObject: IGameObject, dst: Mat4) => Mat4
     sceneTree: ISceneTree
 }

@@ -680,6 +680,14 @@ export class Animator
             if (!gameObject) {
                 continue
             }
+            // physics-owned node: a GameObject carrying a RigidBody has its
+            // Transform driven by the PhysicsSystem (which runs after the
+            // animation), so the mixer must never capture or write it — the
+            // pose-ownership rule of root-body mode (attach the body before
+            // the clip's first play)
+            if (hasRigidBody(gameObject)) {
+                continue
+            }
             this.#nodeRecords.set(nodeId, {
                 gameObject,
                 transform: gameObject.transform,
@@ -737,4 +745,9 @@ export class Animator
             this.#system.unregister(this)
         }
     }
+}
+
+/** true when the GameObject carries a RigidBody component (physics-owned pose) */
+function hasRigidBody(gameObject: IGameObject): boolean {
+    return gameObject.getComponent(EntityTypes.rigidBody) !== undefined
 }

@@ -11,6 +11,7 @@ import { type IObjectManager } from '../ObjectManager'
 import { type ISamplerStorage } from '../SamplerStorage'
 import { type ITextureStorage } from '../TextureStorage'
 import { type IAnimationSystem } from '../animation'
+import { type IPhysicsSystem } from '../physics'
 import { type ISkin } from '../Mesh'
 
 export interface ISceneUploadModelProps {
@@ -34,6 +35,8 @@ export interface IScene {
     skins: ISkin[]
     /** animation playback director — updated once per frame before the traversal */
     animations: IAnimationSystem
+    /** rigid-body physics director — stepped once per frame after the animations */
+    physics: IPhysicsSystem
 
     init: () => Promise<void>
     uploadModel: (props: ISceneUploadModelProps) => Promise<IGameObject>

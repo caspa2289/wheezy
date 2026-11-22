@@ -10,6 +10,7 @@ import {
     type TSkyboxBitmaps,
 } from '../../types'
 import { LightGizmo } from '../lights/LightGizmo'
+import { PhysicsGizmo } from '../physics/PhysicsGizmo'
 import { Profiler } from '../Profiler'
 import { BindGroupLayouts } from './BindGroupLayouts'
 import { Environment } from './Environment'
@@ -257,6 +258,12 @@ export class Renderer implements IRenderer {
         const afterAnimation = performance.now()
         Profiler.sample('animation', afterAnimation - afterSceneUpdate)
 
+        // physics steps after animation so body poses overwrite animated
+        // transforms on contested nodes (see .qwen/proposals/physics-plan.md)
+        scene.physics.update(deltaTime)
+        const afterPhysics = performance.now()
+        Profiler.sample('physics', afterPhysics - afterAnimation)
+
         // resolve every light's world pose from its parent's scene-tree world
         // matrix — before the gizmos and all light consumers read them
         this.#lightUploader.resolvePoses(scene)
@@ -265,6 +272,12 @@ export class Renderer implements IRenderer {
         // a profiler-HUD toggle takes effect this frame (dev-only: the
         // Profiler is disabled in production builds)
         LightGizmo.sync(scene, Profiler.enabled && Profiler.gizmosEnabled)
+
+        // collider debug markers follow the same toggle pattern
+        PhysicsGizmo.sync(
+            scene,
+            Profiler.enabled && Profiler.colliderGizmosEnabled
+        )
 
         this.#frameScene = scene
 
@@ -378,7 +391,7 @@ export class Renderer implements IRenderer {
         this.#environment.updateFrameParams(scene.camera)
 
         const afterUploads = performance.now()
-        Profiler.sample('uploads', afterUploads - afterAnimation)
+        Profiler.sample('uploads', afterUploads - afterPhysics)
 
         this.#traversal.traverse(scene, this.#meshGpuData)
         // joint palettes (jointWorld × inverseBind from the traversal

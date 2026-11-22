@@ -20,6 +20,7 @@ export * from './core/Scene'
 export * from './core/Engine'
 export * from './core/Renderer'
 export * from './core/animation'
+export * from './core/physics'
 
 //FIXME: move this somewhere else
 export interface IPreloadMesh {

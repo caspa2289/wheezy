@@ -26,6 +26,8 @@ import { MeshRenderDataStorage } from '../MeshRenderDataStorage'
 import { type IDirectionalLight } from '../lights/DirectionalLightV2'
 import { type IPointLight, type ISpotLight } from '../lights'
 import { AnimationSystem } from '../animation'
+import { PhysicsSystem } from '../physics'
+import { type IPhysicsSystem } from '../../types'
 
 export class Scene implements IScene {
     #objectManager: IObjectManager = new ObjectManager()
@@ -45,6 +47,7 @@ export class Scene implements IScene {
     spotLights: ISpotLight[] = []
     skins: ISkin[] = []
     readonly animations: IAnimationSystem = new AnimationSystem()
+    readonly physics: IPhysicsSystem = new PhysicsSystem()
 
     constructor(props?: ISceneProps) {
         const { camera } = props ?? {}
@@ -74,6 +77,9 @@ export class Scene implements IScene {
 
     public async init() {
         await this.imageStorage.createDefaults()
+        // the objectManager lets physics resolve world poses for bodies
+        // parented below non-identity transforms (skinned-model skeletons)
+        await this.physics.init({ objectManager: this.#objectManager })
     }
 
     get objectManager() {

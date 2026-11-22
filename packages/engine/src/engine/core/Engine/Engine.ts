@@ -47,7 +47,10 @@ export class Engine implements IEngine {
         }
 
         const frameDelta = time - this.#prevFrameTime
-        const dt = frameDelta / 100
+        // the first rAF frame's delta spans everything since page load
+        // (prevFrameTime is still 0), which would hand every time system a
+        // dt of seconds — treat it like the initial render(0) frame instead
+        const dt = this.#prevFrameTime ? frameDelta / 100 : 0
         if (this.#prevFrameTime && frameDelta > 0) {
             Profiler.sample('frame', frameDelta)
             Profiler.sample('fps', 1000 / frameDelta)
