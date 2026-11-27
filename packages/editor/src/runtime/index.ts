@@ -1,6 +1,7 @@
 /**
  * Runtime half of `@wheezy/editor` — the library exported games (and the
- * demos) depend on: the scene-document model (`wheezy-scene/1`) with its
+ * demos) depend on: the scene-document model (`wheezy-scene/2`, with version
+ * 1 normalization) and prefab documents (`wheezy-prefab/1`) with their
  * serializer and loader, the gameplay components that live outside the
  * engine core (CharacterController façade, FPSController, AnimationDebugger)
  * and the debug-visualization gizmos (`registerDefaultGizmos`). Kept free of
@@ -24,11 +25,21 @@ export {
 } from './document/serialize'
 export * from './document/types'
 export {
+    createPrefabDocument,
+    preparePrefabInstance,
+    validatePrefab,
+    type IPreparedPrefab,
+} from './prefabs'
+export {
     createPrimitiveGeometry,
     createPrimitiveMesh,
     PRIMITIVE_KINDS,
 } from './primitives'
 export { loadScene, RuntimeScene } from './SceneLoader'
+export {
+    ScriptLibrary,
+    scriptPropertyDefaults,
+} from './scripting/ScriptLibrary'
 export { CharacterController } from './gameplay/CharacterController'
 export {
     FPSController,

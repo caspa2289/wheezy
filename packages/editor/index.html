@@ -22,6 +22,14 @@
                 height: 100%;
                 z-index: 0;
             }
+            /* play mode: the canvas is the whole view — hide every panel */
+            body.ed-playing #editor-toolbar,
+            body.ed-playing #editor-tools,
+            body.ed-playing #editor-left,
+            body.ed-playing #editor-inspector,
+            body.ed-playing #editor-status {
+                display: none;
+            }
             .ed-panel {
                 position: fixed;
                 z-index: 10;
@@ -49,8 +57,29 @@
                 border-right: none;
                 border-top: none;
             }
-            #editor-left {
+            #editor-tools {
                 top: 38px;
+                left: 0;
+                right: 0;
+                height: 34px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 4px;
+                padding: 0 10px;
+                border-left: none;
+                border-right: none;
+                border-top: none;
+            }
+            #editor-play {
+                position: absolute;
+                left: 50%;
+                transform: translateX(-50%);
+                min-width: 82px;
+                justify-content: center;
+            }
+            #editor-left {
+                top: 72px;
                 left: 0;
                 bottom: 22px;
                 width: 240px;
@@ -60,7 +89,7 @@
                 border-bottom: none;
             }
             #editor-inspector {
-                top: 38px;
+                top: 72px;
                 right: 0;
                 bottom: 22px;
                 width: 280px;
@@ -114,6 +143,9 @@
                 margin: 0 4px;
             }
             .ed-btn {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
                 background: transparent;
                 border: 1px solid var(--ed-border);
                 color: var(--ed-text);
@@ -194,10 +226,6 @@
             .ed-icon-btn:hover {
                 color: #ff6b6b;
             }
-            .ed-asset-row .ed-icon-btn {
-                visibility: visible;
-                color: var(--ed-accent);
-            }
             .ed-card {
                 border: 1px solid var(--ed-border);
                 border-radius: 4px;
@@ -205,11 +233,30 @@
                 margin-bottom: 8px;
             }
             .ed-card-title {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 6px;
                 color: var(--ed-accent);
                 font-size: 11px;
                 text-transform: uppercase;
                 letter-spacing: 0.06em;
                 margin-bottom: 4px;
+            }
+            .ed-card-remove {
+                background: transparent;
+                border: none;
+                color: var(--ed-dim);
+                font: inherit;
+                cursor: pointer;
+                padding: 0 2px;
+                visibility: hidden;
+            }
+            .ed-card:hover .ed-card-remove {
+                visibility: visible;
+            }
+            .ed-card-remove:hover {
+                color: #ff6b6b;
             }
             .ed-field {
                 display: flex;
@@ -237,6 +284,20 @@
             .ed-field input:disabled {
                 color: var(--ed-dim);
                 opacity: 0.6;
+            }
+            .ed-field select {
+                flex: 1;
+                min-width: 0;
+                background: #1a1c20;
+                color: var(--ed-text);
+                border: 1px solid var(--ed-border);
+                border-radius: 3px;
+                font: inherit;
+                padding: 1px 4px;
+            }
+            .ed-field select option {
+                background: #1a1c20;
+                color: var(--ed-text);
             }
             .ed-vec3 {
                 flex: 1;
@@ -267,6 +328,12 @@
                 display: flex;
                 flex-direction: column;
                 min-width: 170px;
+                color: var(--ed-text);
+                font:
+                    12px/1.45 ui-monospace,
+                    'Cascadia Mono',
+                    Consolas,
+                    monospace;
             }
             .ed-menu button {
                 background: transparent;
@@ -292,17 +359,147 @@
                 border-top: 1px solid var(--ed-border);
                 margin: 4px 0;
             }
+            [hidden] {
+                display: none !important;
+            }
+            .ed-icon {
+                display: block;
+                flex: 0 0 auto;
+                pointer-events: none;
+            }
+            .ed-tool-btn {
+                width: 26px;
+                height: 26px;
+                justify-content: center;
+                padding: 3px;
+            }
+            .ed-tool-btn .ed-icon {
+                width: 15px;
+                height: 15px;
+            }
+            .ed-tree-toggle {
+                flex: 0 0 16px;
+                width: 16px;
+                height: 18px;
+                padding: 0;
+                border: 0;
+                background: transparent;
+                color: var(--ed-dim);
+                font: inherit;
+                cursor: pointer;
+            }
+            .ed-tree-toggle:hover {
+                color: var(--ed-accent);
+            }
+            .ed-tree-spacer {
+                cursor: default;
+            }
+            .ed-asset-tree {
+                min-width: 180px;
+            }
+            .ed-asset-folder {
+                color: var(--ed-dim);
+            }
+            .ed-folder-chevron {
+                width: 10px;
+                flex: 0 0 10px;
+            }
+            .ed-asset-row {
+                cursor: grab;
+            }
+            .ed-asset-row:active {
+                cursor: grabbing;
+            }
+            .ed-asset-row .ed-icon {
+                color: var(--ed-accent);
+            }
+            .ed-asset-unregistered .ed-row-name {
+                color: var(--ed-dim);
+            }
+            .ed-dragging {
+                opacity: 0.5;
+            }
+            .ed-context-menu {
+                position: fixed;
+                font:
+                    12px/1.45 ui-monospace,
+                    'Cascadia Mono',
+                    Consolas,
+                    monospace;
+            }
+            .ed-modal-backdrop {
+                position: fixed;
+                inset: 0;
+                z-index: 200;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                background: rgba(0, 0, 0, 0.45);
+                color: var(--ed-text);
+                font:
+                    12px/1.45 ui-monospace,
+                    'Cascadia Mono',
+                    Consolas,
+                    monospace;
+            }
+            .ed-modal {
+                width: min(360px, calc(100vw - 32px));
+                padding: 16px;
+                border: 1px solid var(--ed-border);
+                border-radius: 5px;
+                background: #16171a;
+                box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+            }
+            .ed-modal-title {
+                margin-bottom: 14px;
+                color: var(--ed-accent);
+                font-size: 14px;
+                font-weight: 600;
+            }
+            .ed-modal > label {
+                display: block;
+                margin-bottom: 5px;
+                color: var(--ed-dim);
+            }
+            .ed-modal > input {
+                box-sizing: border-box;
+                width: 100%;
+                padding: 6px 8px;
+                border: 1px solid var(--ed-border);
+                border-radius: 3px;
+                background: #1a1c20;
+                color: var(--ed-text);
+                font: inherit;
+            }
+            .ed-modal > input:focus {
+                border-color: var(--ed-accent);
+                outline: none;
+            }
+            .ed-modal-error {
+                min-height: 18px;
+                padding-top: 5px;
+                color: #ff6b6b;
+                white-space: pre-wrap;
+                user-select: text;
+            }
+            .ed-modal-actions {
+                display: flex;
+                justify-content: flex-end;
+                gap: 6px;
+                margin-top: 8px;
+            }
         </style>
     </head>
     <body style="width: 100%; height: 100%; margin: 0; padding: 0">
         <canvas id="webgpu-canvas"></canvas>
         <div id="editor-toolbar" class="ed-panel"></div>
+        <div id="editor-tools" class="ed-panel"></div>
         <div id="editor-left" class="ed-panel">
-            <div class="ed-section">
+            <div class="ed-section" id="editor-hierarchy-section">
                 <div class="ed-title">Hierarchy</div>
                 <div class="ed-body" id="editor-hierarchy"></div>
             </div>
-            <div class="ed-section">
+            <div class="ed-section" id="editor-assets-section">
                 <div class="ed-title">Assets</div>
                 <div class="ed-body" id="editor-assets"></div>
             </div>

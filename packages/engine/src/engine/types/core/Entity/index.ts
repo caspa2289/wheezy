@@ -7,6 +7,7 @@ export enum EntityTypes {
     rigidBody = 'rigidBody',
     light = 'light',
     animator = 'animator',
+    script = 'script',
 }
 
 export type EntityType = keyof typeof EntityTypes

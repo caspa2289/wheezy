@@ -66,6 +66,10 @@ export interface ICollider extends IComponent<EntityTypes.collider> {
     readonly offset: Vec3
     readonly layers: ICollisionLayerMask
     readonly density?: number
+    /** bumped by `reshape` — lets gizmos/caches detect dimension changes */
+    readonly shapeVersion: number
+    /** swaps the shape of a LIVE collider (editor dimension tweaks) */
+    reshape: (shape: TColliderShape) => void
     /** internal: backend handle, undefined until the physics world exists */
     handle?: TColliderHandle
 }
@@ -180,6 +184,11 @@ export interface IPhysicsSystem {
     /** detaches a collider and destroys its backend object */
     unregisterCollider: (collider: ICollider) => void
     /**
+     * swaps a live collider's backend shape (dimension edits) and marks the
+     * query structures dirty — backing for `Collider.reshape`
+     */
+    reshapeCollider: (collider: ICollider, shape: TColliderShape) => void
+    /**
      * detaches a character controller and destroys its backend object —
      * controllers are not components, so GameObject teardown does not pick
      * them up automatically (`dispose` destroys any that remain)
@@ -260,8 +269,17 @@ export interface IPhysicsBackend {
         desc: IBackendColliderDesc
     ) => TColliderHandle
     destroyCollider: (handle: TColliderHandle) => void
+    /** replaces a live collider's backend shape (dimension edits) */
+    reshapeCollider: (handle: TColliderHandle, shape: TColliderShape) => void
     /** advances the world by exactly dtSeconds */
     step: (dtSeconds: number) => void
+    /**
+     * refreshes the broad-phase query structures without simulating (an
+     * infinitesimal internal step, no contact events) — needed after
+     * colliders are created/destroyed while the system is disabled (editor
+     * edit mode never steps), or raycasts keep querying stale structures
+     */
+    refreshQueries: () => void
     /**
      * drains contact events accumulated since the last drain/step, in
      * emission order; `started` is true for begin, false for end

@@ -190,10 +190,52 @@ export class RapierBackend implements IPhysicsBackend {
         }
     }
 
+    reshapeCollider(handle: TColliderHandle, shape: TColliderShape) {
+        this.#requireWorld()
+        const collider = this.#colliders.get(handle)
+        if (collider) {
+            collider.setShape(this.#createShape(shape))
+        }
+    }
+
+    /** bare rapier shape for live reshapes (primitive shapes only) */
+    #createShape(shape: TColliderShape): RAPIER.Shape {
+        switch (shape.type) {
+            case 'box':
+                return new RAPIER.Cuboid(
+                    shape.halfExtents[0]!,
+                    shape.halfExtents[1]!,
+                    shape.halfExtents[2]!
+                )
+            case 'sphere':
+                return new RAPIER.Ball(shape.radius)
+            case 'capsule':
+                return new RAPIER.Capsule(shape.halfHeight, shape.radius)
+            case 'cylinder':
+                return new RAPIER.Cylinder(shape.halfHeight, shape.radius)
+            default:
+                throw new Error(
+                    `Wheezy physics: reshape is not supported for '${shape.type}' colliders`
+                )
+        }
+    }
+
     step(dtSeconds: number) {
         const world = this.#requireWorld()
         world.timestep = dtSeconds
         world.step(this.#eventQueue)
+    }
+
+    refreshQueries() {
+        const world = this.#requireWorld()
+        const timestep = world.timestep
+        // a zero timestep leaves newly inserted colliders invisible to ray
+        // queries in rapier 0.21 (verified); an infinitesimal one refreshes
+        // the broad phase fully at ~1e-8 m/s of velocity drift. No event
+        // queue: a synthetic step must not inject contact events.
+        world.timestep = 1e-9
+        world.step()
+        world.timestep = timestep
     }
 
     drainContactEvents(

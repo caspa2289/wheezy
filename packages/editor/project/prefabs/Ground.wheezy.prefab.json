@@ -1,0 +1,50 @@
+{
+    "format": "wheezy-prefab/1",
+    "meta": {
+        "name": "Ground",
+        "editorVersion": "0.1.0"
+    },
+    "root": "d-ground",
+    "assets": {
+        "NewScript": {
+            "kind": "script",
+            "path": "scripts/NewScript.ts"
+        }
+    },
+    "nodes": [
+        {
+            "id": "d-ground",
+            "name": "Ground",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.5, 0, 1]
+            },
+            "components": [
+                {
+                    "type": "rigidBody",
+                    "bodyType": "static"
+                },
+                {
+                    "type": "collider",
+                    "shape": {
+                        "type": "box",
+                        "halfExtents": [20, 0.5, 20]
+                    },
+                    "offset": [0, 0, 0],
+                    "layers": {
+                        "membership": 2,
+                        "filter": 65535
+                    }
+                },
+                {
+                    "type": "script",
+                    "asset": "NewScript",
+                    "enabled": true,
+                    "properties": {
+                        "speed": 1
+                    }
+                }
+            ]
+        }
+    ]
+}

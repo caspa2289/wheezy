@@ -5,7 +5,7 @@ import type { ISceneDocument } from '../src/runtime/document/types'
  * CLI export: `bun run editor:export [--scene <project-relative path>]`
  * (default scene: `scenes/default.wheezy.json`). Writes the standalone app
  * under `packages/exports/<name>/`; the same code path as the editor's
- * Export button (dev-server `/__export` route).
+ * File menu's Export project action (dev-server `/__export` route).
  */
 
 const args = process.argv.slice(2)

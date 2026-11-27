@@ -2,7 +2,9 @@ import { engine, Profiler } from '@wheezy/engine'
 import { mat4, vec3 } from 'wgpu-matrix'
 import {
     applyDocument,
+    createPrefabDocument,
     type DocumentBindings,
+    type IPrefabDocument,
     type ISceneDocument,
     loadScene,
     type RuntimeScene,
@@ -10,14 +12,17 @@ import {
     serializeScene,
     type TComponentJson,
     type TPrimitiveKind,
+    validatePrefab,
 } from '../runtime'
 import { CommandStack } from './commands/CommandStack'
 import {
     addComponentCommand,
     createNodeCommand,
     deleteNodeCommand,
+    instantiatePrefabCommand,
     type ICreateNodeSpec,
     type IEditorContext,
+    removeComponentCommand,
     renameNodeCommand,
     reparentNodeCommand,
     setPropertyCommand,
@@ -28,12 +33,24 @@ import { SelectionBox } from './gizmos/SelectionBox'
 import {
     TransformGizmo,
     type TGizmoAxis,
+    type TGizmoSpace,
     type TTransformTool,
 } from './gizmos/TransformGizmo'
 import { Picker } from './picking/Picker'
-import { computeNodeAabb, PickProxies } from './picking/PickProxies'
-import { AssetsPanel } from './ui/assets'
-import { HierarchyPanel } from './ui/hierarchy'
+import {
+    computeNodeAabb,
+    EDITOR_PICK_LAYERS,
+    GIZMO_PICK_LAYERS,
+    PickProxies,
+} from './picking/PickProxies'
+import { screenRay } from './picking/screenRay'
+import {
+    ASSET_DRAG_MIME,
+    AssetsPanel,
+    readAssetDrag,
+    type IAssetDragData,
+} from './ui/assets'
+import { HierarchyPanel, SCENE_SELECTION } from './ui/hierarchy'
 import { InspectorPanel } from './ui/inspector'
 import { buildEditorUi, type EditorUi } from './ui/shell'
 
@@ -42,6 +59,10 @@ export type TEditorMode = 'edit' | 'play'
 /** loaded when no `?scene=` param is given; a 404 leaves the scene empty */
 const DEFAULT_SCENE_PATH = 'scenes/default.wheezy.json'
 const ASSET_BASE = '/project/'
+type WorldPosition = [number, number, number]
+
+const prefabFileName = (name: string) =>
+    `${name.trim().replace(/[^a-zA-Z0-9_-]+/g, '-') || 'prefab'}.wheezy.prefab.json`
 
 const translationMatrix = (x: number, y: number, z: number): number[] => {
     const matrix = mat4.identity()
@@ -59,7 +80,7 @@ const translationMatrix = (x: number, y: number, z: number): number[] => {
  *
  * Document flow: `?scene=<project-relative path>` (default
  * `scenes/default.wheezy.json`) loads a `*.wheezy.json` into the EditorScene
- * at boot; Save (toolbar / Ctrl+S) serializes the live scene back and PUTs
+ * at boot; Save (File menu / Ctrl+S) serializes the live scene back and PUTs
  * it under `project/scenes/`. The Profiler is play-mode-only here — it is
  * despawned at boot (edit-mode gizmos run on the editor's own syncers).
  */
@@ -102,6 +123,9 @@ export class EditorApp {
             onExport: () => {
                 void this.exportScene()
             },
+            onImportModel: () => this.#assets.importModel(),
+            onImportScript: () => this.#assets.importScript(),
+            onNewScript: () => this.#assets.newScript(),
             onUndo: () => {
                 void this.commands.undo()
             },
@@ -117,6 +141,16 @@ export class EditorApp {
                 this.scene.showColliderGizmos = !this.scene.showColliderGizmos
                 this.#syncGizmoToggles()
             },
+            onToggleCameraGizmos: () => {
+                this.scene.showCameraGizmos = !this.scene.showCameraGizmos
+                this.#syncGizmoToggles()
+            },
+            onToggleGizmoSpace: () => {
+                this.#gizmo.setSpace(
+                    this.#gizmo.space === 'world' ? 'local' : 'world'
+                )
+                this.#syncGizmoSpace()
+            },
         })
 
         this.#proxies = new PickProxies(
@@ -131,16 +165,25 @@ export class EditorApp {
             this.scene.editorRoot,
             canvas
         )
-        this.#picker = new Picker(this.scene, canvas, this.#proxies, {
-            onSelect: (nodeId) => {
-                // picking is an edit-mode affordance — during play the
-                // viewport shows the runtime scene, not the edit scene; a
-                // gizmo drag in progress swallows the click
-                if (this.#mode === 'edit' && !this.#gizmoDragging) {
-                    this.select(nodeId)
-                }
+        this.#picker = new Picker(
+            this.scene,
+            canvas,
+            this.#proxies,
+            {
+                onSelect: (nodeId) => {
+                    // picking is an edit-mode affordance — during play the
+                    // viewport shows the runtime scene, not the edit scene; a
+                    // gizmo drag in progress swallows the click
+                    if (this.#mode === 'edit' && !this.#gizmoDragging) {
+                        this.select(nodeId)
+                    }
+                },
             },
-        })
+            {
+                gizmoProxiesVisible: () =>
+                    this.scene.showLightGizmos || this.scene.showCameraGizmos,
+            }
+        )
 
         // gizmo handle dragging: LMB-down on a handle takes precedence over
         // click-selection (the Picker's 4px slop also suppresses its click
@@ -181,6 +224,24 @@ export class EditorApp {
             }
         })
 
+        canvas.addEventListener('dragover', (event) => {
+            if (
+                this.#mode === 'edit' &&
+                event.dataTransfer?.types.includes(ASSET_DRAG_MIME)
+            ) {
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'copy'
+            }
+        })
+        canvas.addEventListener('drop', (event) => {
+            const asset = readAssetDrag(event.dataTransfer)
+            if (!asset || this.#mode !== 'edit') {
+                return
+            }
+            event.preventDefault()
+            void this.dropAsset(asset, null, event.clientX, event.clientY)
+        })
+
         const context = this.#createContext()
         this.#hierarchy = new HierarchyPanel(
             document.getElementById('editor-hierarchy')!,
@@ -196,6 +257,12 @@ export class EditorApp {
                     void this.commands.execute(
                         reparentNodeCommand(context, nodeId, newParentId)
                     ),
+                savePrefab: (nodeId) => {
+                    void this.savePrefab(nodeId)
+                },
+                dropAsset: (asset, targetNodeId) => {
+                    void this.dropAsset(asset, targetNodeId)
+                },
                 create: (kind, assetId) => this.#create(kind, assetId),
                 modelAssets: () =>
                     [...this.scene.bindings.assets.entries()]
@@ -224,27 +291,53 @@ export class EditorApp {
                             value
                         )
                     ),
-                addComponent: (nodeId, json) =>
+                addComponent: (nodeId, json) => {
+                    const components = Array.isArray(json) ? json : [json]
+                    if (
+                        components.some((component) =>
+                            [
+                                'directionalLight',
+                                'pointLight',
+                                'spotLight',
+                            ].includes(component.type)
+                        )
+                    ) {
+                        this.scene.showLightGizmos = true
+                        this.#syncGizmoToggles()
+                    }
                     void this.commands.execute(
                         addComponentCommand(context, nodeId, json)
+                    )
+                },
+                removeComponent: (nodeId, target) =>
+                    void this.commands.execute(
+                        removeComponentCommand(context, nodeId, target)
                     ),
+                openScript: (assetId) => {
+                    void this.openScript(assetId)
+                },
             }
         )
         this.#assets = new AssetsPanel(
             document.getElementById('editor-assets')!,
             this.scene.bindings,
             {
-                createModel: (assetId) => this.#create('model', assetId),
-                registerAsset: (assetId, path) => {
+                openScript: (assetId) => {
+                    void this.openScript(assetId)
+                },
+                registerAsset: (assetId, path, kind) => {
                     if (!this.scene.bindings.assets.has(assetId)) {
-                        this.scene.bindings.assets.set(assetId, {
-                            kind: 'glb',
-                            path,
-                        })
+                        this.scene.bindings.assets.set(
+                            assetId,
+                            kind === 'glb'
+                                ? { kind, path }
+                                : { kind: 'script', path }
+                        )
                     }
                 },
-                onImported: () => {
-                    this.#updateStatus('asset imported', true)
+                onChanged: (message) => {
+                    this.#refreshAll()
+                    this.#updateStatus(message, true)
                 },
             }
         )
@@ -254,6 +347,15 @@ export class EditorApp {
         }
 
         window.addEventListener('keydown', (evt) => {
+            // Escape is the play-mode exit — the editor chrome (including the
+            // STOP button) is hidden while playing
+            if (evt.code === 'Escape') {
+                if (this.#mode === 'play') {
+                    evt.preventDefault()
+                    void this.setMode('edit')
+                }
+                return
+            }
             if (this.#isTypingTarget(evt.target) || this.#mode !== 'edit') {
                 return
             }
@@ -269,7 +371,7 @@ export class EditorApp {
                 evt.preventDefault()
                 void this.commands.redo()
             } else if (evt.code === 'Delete' || evt.code === 'Backspace') {
-                if (this.#selection) {
+                if (this.#selection && this.#selection !== SCENE_SELECTION) {
                     evt.preventDefault()
                     void this.deleteNode(this.#selection)
                 }
@@ -335,6 +437,10 @@ export class EditorApp {
         this.#ui.setMode(this.#mode)
         this.#ui.setTool(this.#tool)
         this.#syncGizmoToggles()
+        this.#syncGizmoSpace()
+        this.scene.cameraRig.onSpeedChange = (speed) => {
+            this.#ui.setStatus(`camera speed: ${speed.toFixed(2)}`)
+        }
         engine.render()
 
         // dev-only hook for headless CDP verification (mirrors the demos'
@@ -355,6 +461,18 @@ export class EditorApp {
             select: (nodeId: string | null) => app.select(nodeId),
             pickAt: (x: number, y: number) => app.pickAtScreen(x, y),
             createNode: (spec: ICreateNodeSpec) => app.createNode(spec),
+            savePrefab: (nodeId?: string) => app.savePrefab(nodeId),
+            instantiatePrefab: (path: string, parentNodeId?: string | null) =>
+                app.instantiatePrefab(path, parentNodeId),
+            dropAsset: (
+                asset: IAssetDragData,
+                targetNodeId?: string | null,
+                clientX?: number,
+                clientY?: number
+            ) => app.dropAsset(asset, targetNodeId, clientX, clientY),
+            openScript: (assetId: string) => app.openScript(assetId),
+            assignScript: (assetId: string, nodeId?: string) =>
+                app.assignScript(assetId, nodeId),
             deleteNode: (nodeId: string) => app.deleteNode(nodeId),
             rename: (nodeId: string, name: string) => app.rename(nodeId, name),
             reparent: (nodeId: string, parentId: string | null) =>
@@ -367,6 +485,11 @@ export class EditorApp {
             proxyCount: () => app.#proxies.count,
             tool: () => app.#tool,
             setTool: (tool: TTransformTool) => app.setTool(tool),
+            gizmoSpace: () => app.#gizmo.space,
+            setGizmoSpace: (space: TGizmoSpace) => {
+                app.#gizmo.setSpace(space)
+                app.#syncGizmoSpace()
+            },
             gizmoHandleScreen: (axis: TGizmoAxis) =>
                 app.#gizmo.handleScreenPosition(axis),
             frameSelection: () => app.frameSelection(),
@@ -397,14 +520,16 @@ export class EditorApp {
 
     /**
      * PLAY: serialize the edit scene and boot a fresh RuntimeScene from the
-     * document — the SAME code path exported apps use, so play-testing
-     * validates the export pipeline. The edit scene stays alive and untouched
+     * document. Export reconstructs the same document as standalone engine
+     * calls. The edit scene stays alive and untouched
      * in memory. The profiler is play-mode-only, so it spawns here.
      */
     async #enterPlay() {
         const document = this.serialize()
+        this.scene.bindings.scriptLibrary.invalidate()
         const runtime = await loadScene(document, {
             assetBase: ASSET_BASE,
+            scriptLibrary: this.scene.bindings.scriptLibrary,
             // share the editor's parsed-GLB cache: entering play re-uploads
             // to the GPU but never re-fetches/re-parses big models
             glbCache: this.scene.bindings.glbCache,
@@ -516,6 +641,16 @@ export class EditorApp {
     // ---------- selection & picking ----------
 
     select(nodeId: string | null) {
+        if (nodeId === SCENE_SELECTION) {
+            // the scene pseudo-node: environment properties, no gizmos
+            this.#selection = SCENE_SELECTION
+            this.#hierarchy.setSelected(SCENE_SELECTION)
+            this.#selectionBox.hide()
+            this.#gizmo.hide()
+            this.#inspector.showScene()
+            this.#updateStatus()
+            return
+        }
         if (
             nodeId !== null &&
             !this.scene.bindings.gameObjectByNodeId(nodeId)
@@ -645,12 +780,331 @@ export class EditorApp {
         )
     }
 
+    async dropAsset(
+        asset: IAssetDragData,
+        targetNodeId: string | null = null,
+        clientX?: number,
+        clientY?: number
+    ): Promise<string | null> {
+        if (this.#mode !== 'edit' || this.commands.busy) {
+            return null
+        }
+        let parentNodeId =
+            targetNodeId === SCENE_SELECTION ? null : targetNodeId
+        let position: WorldPosition | undefined
+        if (clientX !== undefined && clientY !== undefined) {
+            const target = this.#viewportDropTarget(clientX, clientY)
+            parentNodeId = target.parentNodeId
+            position = target.position
+        }
+
+        if (asset.kind === 'script') {
+            if (!parentNodeId) {
+                this.#updateStatus('drop scripts onto a scene object', true)
+                return null
+            }
+            if (!this.#registerDroppedAsset(asset)) {
+                return null
+            }
+            return (await this.assignScript(asset.assetId!, parentNodeId))
+                ? parentNodeId
+                : null
+        }
+        if (asset.kind === 'model') {
+            if (!this.#registerDroppedAsset(asset)) {
+                return null
+            }
+            return this.#create('model', asset.assetId, parentNodeId, position)
+        }
+        return this.instantiatePrefab(asset.path, parentNodeId, position)
+    }
+
+    #registerDroppedAsset(asset: IAssetDragData): boolean {
+        if (
+            (asset.kind !== 'model' && asset.kind !== 'script') ||
+            !asset.assetId
+        ) {
+            this.#updateStatus(`asset '${asset.path}' has no asset id`, true)
+            return false
+        }
+        if (!this.scene.bindings.assets.has(asset.assetId)) {
+            this.scene.bindings.assets.set(
+                asset.assetId,
+                asset.kind === 'model'
+                    ? { kind: 'glb', path: asset.path }
+                    : { kind: 'script', path: asset.path }
+            )
+        }
+        return true
+    }
+
+    #viewportDropTarget(
+        clientX: number,
+        clientY: number
+    ): {
+        parentNodeId: string | null
+        position: WorldPosition
+    } {
+        const ray = screenRay(this.scene, this.#canvas, clientX, clientY, {
+            origin: vec3.create(),
+            direction: vec3.create(),
+        })
+        if (!ray) {
+            return { parentNodeId: null, position: [0, 0, 0] }
+        }
+        const layers = [
+            ...(this.scene.showLightGizmos || this.scene.showCameraGizmos
+                ? [GIZMO_PICK_LAYERS]
+                : []),
+            EDITOR_PICK_LAYERS,
+        ]
+        let parentNodeId: string | null = null
+        let hitPoint: WorldPosition | undefined
+        for (const layer of layers) {
+            const hit = this.scene.physics.raycast(
+                ray.origin,
+                ray.direction,
+                1000,
+                { layers: { ...layer } }
+            )
+            if (!hit) {
+                continue
+            }
+            hitPoint = [hit.point[0]!, hit.point[1]!, hit.point[2]!]
+            const nodeId = this.#proxies.nodeIdFor(hit.gameObject.id)
+            if (nodeId) {
+                parentNodeId = nodeId
+                break
+            }
+        }
+        if (hitPoint) {
+            return { parentNodeId, position: hitPoint }
+        }
+        const distance =
+            Math.abs(ray.direction[1]!) > 1e-6
+                ? -ray.origin[1]! / ray.direction[1]!
+                : -1
+        const alongRay = distance > 0 ? distance : 5
+        const point = vec3.addScaled(
+            ray.origin,
+            ray.direction,
+            alongRay,
+            vec3.create()
+        )
+        return {
+            parentNodeId: null,
+            position: [point[0]!, point[1]!, point[2]!],
+        }
+    }
+
+    #localMatrixAtPosition(
+        position: WorldPosition,
+        parentNodeId: string | null,
+        source: number[]
+    ): number[] {
+        const world = new Float32Array(source)
+        world[12] = position[0]
+        world[13] = position[1]
+        world[14] = position[2]
+        const parent = parentNodeId
+            ? this.scene.bindings.gameObjectByNodeId(parentNodeId)
+            : undefined
+        if (!parent) {
+            return Array.from(world)
+        }
+        const parentWorld = this.scene.objectManager.resolveWorldMatrix(
+            parent,
+            new Float32Array(16)
+        )
+        return Array.from(mat4.multiply(mat4.inverse(parentWorld), world))
+    }
+
+    async assignScript(assetId: string, nodeId?: string): Promise<boolean> {
+        const targetId = nodeId ?? this.#selection
+        if (
+            this.#mode !== 'edit' ||
+            this.commands.busy ||
+            !targetId ||
+            targetId === SCENE_SELECTION ||
+            !this.scene.bindings.gameObjectByNodeId(targetId)
+        ) {
+            this.#updateStatus(
+                'select a scene node before assigning a script',
+                true
+            )
+            return false
+        }
+        const asset = this.scene.bindings.assets.get(assetId)
+        if (!asset || asset.kind !== 'script') {
+            this.#updateStatus(`unknown script asset '${assetId}'`, true)
+            return false
+        }
+        try {
+            await this.commands.execute(
+                addComponentCommand(this.#createContext(), targetId, {
+                    type: 'script',
+                    asset: assetId,
+                    enabled: true,
+                })
+            )
+            this.select(targetId)
+            this.#updateStatus(`attached ${assetId}`, true)
+            return true
+        } catch (error) {
+            console.error('wheezy editor: script assignment failed', error)
+            this.#updateStatus(
+                `script assignment FAILED (${String(error)})`,
+                true
+            )
+            return false
+        }
+    }
+
+    async openScript(assetId: string): Promise<boolean> {
+        const asset = this.scene.bindings.assets.get(assetId)
+        if (!asset || asset.kind !== 'script') {
+            return false
+        }
+        try {
+            const response = await fetch('/__open-script', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ path: asset.path }),
+            })
+            if (!response.ok) {
+                throw new Error(await response.text())
+            }
+            this.#updateStatus(`opened ${asset.path}`, true)
+            return true
+        } catch (error) {
+            this.#updateStatus(`open script FAILED (${String(error)})`, true)
+            return false
+        }
+    }
+
+    async savePrefab(nodeId?: string): Promise<string | null> {
+        const targetId = nodeId ?? this.#selection
+        if (
+            this.#mode !== 'edit' ||
+            !targetId ||
+            targetId === SCENE_SELECTION
+        ) {
+            return null
+        }
+        const gameObject = this.scene.bindings.gameObjectByNodeId(targetId)
+        if (!gameObject) {
+            return null
+        }
+        try {
+            const prefab = createPrefabDocument(
+                this.scene,
+                this.scene.bindings,
+                gameObject,
+                gameObject.name
+            )
+            const path = `prefabs/${prefabFileName(gameObject.name)}`
+            const response = await fetch(`/project/${path}`, {
+                method: 'PUT',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(prefab, null, 2),
+            })
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`)
+            }
+            await this.#assets.refresh()
+            this.#updateStatus(`saved prefab ${gameObject.name}`, true)
+            return path
+        } catch (error) {
+            this.#updateStatus(`prefab save FAILED (${String(error)})`, true)
+            return null
+        }
+    }
+
+    async instantiatePrefab(
+        path: string,
+        parentNodeId?: string | null,
+        position?: WorldPosition
+    ): Promise<string | null> {
+        if (this.#mode !== 'edit' || this.commands.busy) {
+            return null
+        }
+        try {
+            const response = await fetch(`${ASSET_BASE}${path}`)
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`)
+            }
+            const prefab = validatePrefab(
+                (await response.json()) as IPrefabDocument
+            )
+            const parent =
+                parentNodeId !== undefined
+                    ? parentNodeId
+                    : this.#selection && this.#selection !== SCENE_SELECTION
+                      ? this.#selection
+                      : null
+            if (position) {
+                const root = prefab.nodes[0]!
+                root.transform.matrix = this.#localMatrixAtPosition(
+                    position,
+                    parent,
+                    root.transform.matrix
+                )
+            }
+            if (
+                prefab.nodes.some((node) =>
+                    node.components.some((component) =>
+                        [
+                            'directionalLight',
+                            'pointLight',
+                            'spotLight',
+                        ].includes(component.type)
+                    )
+                )
+            ) {
+                this.scene.showLightGizmos = true
+                this.#syncGizmoToggles()
+            }
+            if (
+                prefab.nodes.some((node) =>
+                    node.components.some(
+                        (component) => component.type === 'camera'
+                    )
+                )
+            ) {
+                this.scene.showCameraGizmos = true
+                this.#syncGizmoToggles()
+            }
+            const command = instantiatePrefabCommand(
+                this.#createContext(),
+                prefab,
+                parent
+            )
+            await this.commands.execute(command)
+            this.select(command.rootId)
+            this.#updateStatus(`instantiated ${prefab.meta.name}`, true)
+            return command.rootId
+        } catch (error) {
+            console.error('wheezy editor: prefab instantiation failed', error)
+            this.#updateStatus(`prefab FAILED (${String(error)})`, true)
+            return null
+        }
+    }
+
     // ---------- create menu ----------
 
-    #create(kind: string, assetId?: string) {
+    async #create(
+        kind: string,
+        assetId?: string,
+        parentNodeId: string | null = null,
+        position?: WorldPosition
+    ): Promise<string | null> {
+        if (this.#mode !== 'edit') {
+            return null
+        }
         const spec: ICreateNodeSpec & { components: TComponentJson[] } = {
             name: this.#uniqueName(kind),
             nodeId: crypto.randomUUID(),
+            parentNodeId,
             components: [],
         }
         if (kind === 'empty') {
@@ -725,16 +1179,32 @@ export class EditorApp {
             )
         } else if (kind === 'model') {
             if (!assetId) {
-                return
+                return null
             }
             spec.name = this.#uniqueName(assetId)
             spec.matrix = translationMatrix(0, 0, 0)
             spec.components.push({ type: 'model', asset: assetId })
         } else {
-            return
+            return null
+        }
+        if (position) {
+            spec.matrix = this.#localMatrixAtPosition(
+                position,
+                parentNodeId,
+                spec.matrix ?? translationMatrix(0, 0, 0)
+            )
+        }
+        if (kind.startsWith('light:')) {
+            this.scene.showLightGizmos = true
+            this.#syncGizmoToggles()
+        } else if (kind === 'camera') {
+            this.scene.showCameraGizmos = true
+            this.#syncGizmoToggles()
         }
         const createdId = spec.nodeId!
-        void this.createNode(spec).then(() => this.select(createdId))
+        await this.createNode(spec)
+        this.select(createdId)
+        return createdId
     }
 
     #uniqueName(base: string): string {
@@ -796,7 +1266,9 @@ export class EditorApp {
             this.#proxies.rebuild()
         }
         this.#hierarchy.refresh(this.scene, this.scene.bindings)
-        if (
+        if (this.#selection === SCENE_SELECTION) {
+            this.#inspector.showScene()
+        } else if (
             this.#selection &&
             this.scene.bindings.gameObjectByNodeId(this.#selection)
         ) {
@@ -834,8 +1306,13 @@ export class EditorApp {
     #syncGizmoToggles() {
         this.#ui.setGizmoToggles(
             this.scene.showLightGizmos,
-            this.scene.showColliderGizmos
+            this.scene.showColliderGizmos,
+            this.scene.showCameraGizmos
         )
+    }
+
+    #syncGizmoSpace() {
+        this.#ui.setGizmoSpace(this.#gizmo.space)
     }
 
     #isTypingTarget(target: EventTarget | null) {
@@ -844,10 +1321,13 @@ export class EditorApp {
     }
 
     #updateStatus(message?: string, transient = false) {
-        const selectionName = this.#selection
-            ? (this.scene.bindings.gameObjectByNodeId(this.#selection)?.name ??
-              this.#selection)
-            : '—'
+        const selectionName =
+            this.#selection === SCENE_SELECTION
+                ? 'Scene'
+                : this.#selection
+                  ? (this.scene.bindings.gameObjectByNodeId(this.#selection)
+                        ?.name ?? this.#selection)
+                  : '—'
         const base =
             this.#statusOverride ??
             `mode: ${this.#mode} · scene: ${

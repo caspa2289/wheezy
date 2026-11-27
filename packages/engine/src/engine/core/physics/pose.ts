@@ -4,8 +4,8 @@ import { type Mat4 } from 'wgpu-matrix'
  * Pose conversion helpers for the physics boundary. Bodies carry a rigid
  * translation + unit quaternion; engine Transforms carry a column-major mat4
  * (which may include scale — the physics side only ever sees/produces the
- * rigid part; the PhysicsSystem re-applies the creation-time world scale
- * around the write-back itself).
+ * rigid part; the PhysicsSystem re-applies the creation-time per-axis local
+ * scale around the write-back itself).
  */
 
 /**

@@ -17,6 +17,12 @@ export const PhysicsLayer = {
      * picks never hit game colliders and game raycasts never hit proxies
      */
     EDITOR: 0x0010,
+    /**
+     * tooling-only layer for gizmo-anchored pick targets (visual editors):
+     * pickers raycast it with priority over EDITOR so a gizmo always wins
+     * against scene geometry it visually overlaps
+     */
+    GIZMO: 0x0020,
     /** every layer — the default mask for both membership and filter */
     ALL: 0xffff,
 } as const

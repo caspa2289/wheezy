@@ -3,6 +3,7 @@ import { applyDocument, type IApplyOptions } from './document/apply'
 import { DocumentBindings } from './document/bindings'
 import { type ISceneDocument } from './document/types'
 import { type IModelPreloadData } from '@wheezy/engine'
+import { type ScriptLibrary } from './scripting/ScriptLibrary'
 
 /**
  * The scene `loadScene` builds a document into — what play mode and exported
@@ -16,9 +17,12 @@ import { type IModelPreloadData } from '@wheezy/engine'
 export class RuntimeScene extends Scene {
     readonly bindings: DocumentBindings
 
-    constructor(glbCache?: Map<string, IModelPreloadData>) {
+    constructor(
+        glbCache?: Map<string, IModelPreloadData>,
+        scriptLibrary?: ScriptLibrary
+    ) {
         super()
-        this.bindings = new DocumentBindings(glbCache)
+        this.bindings = new DocumentBindings(glbCache, scriptLibrary)
     }
 
     override onRender(_dt: number) {
@@ -33,24 +37,25 @@ export interface ILoadSceneOptions extends IApplyOptions {
      * entering play re-uploads to the GPU but never re-fetches/re-parses
      */
     glbCache?: Map<string, IModelPreloadData>
+    scriptLibrary?: ScriptLibrary
 }
 
 /**
- * Builds a live scene from a `wheezy-scene/1` document: constructs a
+ * Builds a live scene from a supported scene document: constructs a
  * RuntimeScene, initializes it (physics world + storage defaults), applies
  * the document (assets, environment, nodes, components) and activates the
  * document's `active` camera when it has one (the constructor's default
  * ArcBallCamera otherwise). The caller assigns `engine.scene` and calls
  * `engine.render()`.
  *
- * This is the SAME code path the editor's play mode and exported apps use —
- * play-testing exercises the export pipeline.
+ * Play mode uses this loader; export mirrors these semantics with standalone
+ * engine calls and statically imported scripts.
  */
 export async function loadScene(
     document: ISceneDocument,
     options?: ILoadSceneOptions
 ): Promise<RuntimeScene> {
-    const scene = new RuntimeScene(options?.glbCache)
+    const scene = new RuntimeScene(options?.glbCache, options?.scriptLibrary)
     await scene.init()
     await applyDocument(scene, document, scene.bindings, options)
     const activeCamera = scene.bindings.activeCamera

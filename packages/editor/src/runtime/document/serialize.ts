@@ -81,7 +81,7 @@ function collect(
 }
 
 /**
- * Serializes the live scene into a `wheezy-scene/1` document: every tracked
+ * Serializes the live scene into the current scene-document format: every tracked
  * node under `scene.root` (DFS pre-order → parents before children), the
  * asset registry and the environment read back from the renderer globals.
  */

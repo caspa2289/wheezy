@@ -13,6 +13,7 @@ import { type ISamplerStorage } from '../SamplerStorage'
 import { type ITextureStorage } from '../TextureStorage'
 import { type IAnimationSystem } from '../animation'
 import { type IPhysicsSystem } from '../physics'
+import { type IScriptSystem } from '../scripting'
 import { type ISkin } from '../Mesh'
 
 export interface ISceneUploadModelProps {
@@ -38,6 +39,8 @@ export interface IScene {
     animations: IAnimationSystem
     /** rigid-body physics director — stepped once per frame after the animations */
     physics: IPhysicsSystem
+    /** attached gameplay scripts — updated before animation and physics */
+    scripts: IScriptSystem
     /**
      * Per-frame gizmo sync hooks, run by the renderer after light world poses
      * resolve and before the traversal (attach/detach/re-pose takes effect

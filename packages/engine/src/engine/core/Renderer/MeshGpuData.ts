@@ -256,6 +256,23 @@ export class MeshGpuData {
     }
 
     /**
+     * Re-uploads the material factors (baseColorFactor, metallic, roughness)
+     * into the mesh's existing params buffer after the material object was
+     * mutated in place. No-op when the mesh has no GPU entry yet.
+     */
+    updateMaterialParams(scene: IScene, mesh: IMesh) {
+        const entry = scene.meshRenderDataStorage.data.get(mesh.id)
+        if (!entry) {
+            return
+        }
+        const params = new Float32Array(8)
+        params.set(mesh.material.baseColorFactor, 0)
+        params[4] = mesh.material.metallicFactor
+        params[5] = mesh.material.roughnessFactor
+        this.#device.queue.writeBuffer(entry.materialParamsBuffer, 0, params)
+    }
+
+    /**
      * Releases every remaining mesh entry of a scene and frees its skins'
      * palette runs — the GPU half of `Scene.dispose`.
      */

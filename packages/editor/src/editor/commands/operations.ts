@@ -10,8 +10,11 @@ import {
     applyComponent,
     type DocumentBindings,
     type IDocumentNode,
+    type IPrefabDocument,
     instantiateNode,
+    preparePrefabInstance,
     LightGizmo,
+    serializeComponents,
     serializeNodeTree,
     type TComponentJson,
     type TMatrixJson,
@@ -342,7 +345,7 @@ export function setPropertyCommand(
     nodeId: string,
     componentLabel: string,
     schema: IPropertySchema,
-    newValue: number | boolean | string | Float32Array | number[]
+    newValue: number | boolean | string | Float32Array | number[] | null
 ): IEditorCommand {
     let oldValue: unknown
     let captured = false
@@ -358,6 +361,145 @@ export function setPropertyCommand(
         },
         undo() {
             schema.set?.(oldValue as never)
+            ctx.onNodesChanged([nodeId])
+        },
+    }
+}
+
+/** which component of a node a removal targets */
+export type TComponentTarget =
+    | { kind: 'rigidBody' }
+    | { kind: 'collider'; index: number }
+    | { kind: 'light'; index: number }
+    | { kind: 'primitive' }
+    | { kind: 'script'; index: number }
+
+/**
+ * Component removal, the mirror of addComponentCommand: do() destroys the
+ * live component(s) and undo() re-applies the captured document JSON via
+ * applyComponent. Removing a rigidBody cascades to the node's colliders and
+ * character controller (both are meaningless without the body) and restores
+ * the whole stack in canonical order (rigidBody → colliders → controller).
+ */
+export function removeComponentCommand(
+    ctx: IEditorContext,
+    nodeId: string,
+    target: TComponentTarget
+): IEditorCommand {
+    let restore: TComponentJson[] | undefined
+    const lightTypes = new Set(['directionalLight', 'pointLight', 'spotLight'])
+    const captureJsons = (gameObject: IGameObject): TComponentJson[] => {
+        const serialized = serializeComponents(gameObject, ctx.bindings)
+        switch (target.kind) {
+            case 'rigidBody':
+                return serialized.filter(
+                    (json) =>
+                        json.type === 'rigidBody' ||
+                        json.type === 'collider' ||
+                        json.type === 'characterController'
+                )
+            case 'collider': {
+                const colliderJsons = serialized.filter(
+                    (json) => json.type === 'collider'
+                )
+                const json = colliderJsons[target.index]
+                return json ? [json] : []
+            }
+            case 'light': {
+                const lightJsons = serialized.filter((json) =>
+                    lightTypes.has(json.type)
+                )
+                const json = lightJsons[target.index]
+                return json ? [json] : []
+            }
+            case 'primitive':
+                return serialized.filter((json) => json.type === 'primitive')
+            case 'script': {
+                const scripts = serialized.filter(
+                    (json) => json.type === 'script'
+                )
+                const json = scripts[target.index]
+                return json ? [json] : []
+            }
+        }
+    }
+    return {
+        label: `remove ${target.kind}`,
+        do() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (!gameObject) {
+                return
+            }
+            if (!restore) {
+                restore = captureJsons(gameObject)
+            }
+            switch (target.kind) {
+                case 'rigidBody': {
+                    const controller = ctx.bindings.controllerOf(gameObject.id)
+                    if (controller) {
+                        controller.destroy()
+                        ctx.bindings.clearController(gameObject.id)
+                        ctx.bindings.clearSetting(
+                            gameObject.id,
+                            'characterController'
+                        )
+                    }
+                    // colliders first — they are registered on the body
+                    for (const collider of gameObject.getComponents(
+                        EntityTypes.collider
+                    )) {
+                        collider.destroy()
+                    }
+                    gameObject.getComponent(EntityTypes.rigidBody)?.destroy()
+                    break
+                }
+                case 'collider': {
+                    const colliders = gameObject.getComponents(
+                        EntityTypes.collider
+                    )
+                    colliders[target.index]?.destroy()
+                    break
+                }
+                case 'light': {
+                    const lights = gameObject.getComponents(EntityTypes.light)
+                    const light = lights[target.index] as unknown as
+                        { parent: IGameObject; destroy: () => void } | undefined
+                    if (light) {
+                        destroyLight(ctx.scene, light)
+                    }
+                    break
+                }
+                case 'primitive': {
+                    const mesh = gameObject.getComponent(EntityTypes.mesh)
+                    if (mesh) {
+                        renderer.releaseMesh(mesh, ctx.scene)
+                        mesh.destroy()
+                    }
+                    ctx.bindings.clearSetting(gameObject.id, 'primitive')
+                    break
+                }
+                case 'script': {
+                    gameObject
+                        .getComponents(EntityTypes.script)
+                        [target.index]?.destroy()
+                    break
+                }
+            }
+            ctx.onNodesChanged([nodeId])
+        },
+        async undo() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            if (!gameObject || !restore) {
+                return
+            }
+            for (const json of restore) {
+                await applyComponent(json, {
+                    scene: ctx.scene,
+                    node: gameObject,
+                    bindings: ctx.bindings,
+                    assetBase: ctx.assetBase,
+                })
+            }
             ctx.onNodesChanged([nodeId])
         },
     }
@@ -384,41 +526,69 @@ function destroyLight(
 }
 
 /**
- * Adds one component to a node. The P2 add-component menu offers rigidBody,
- * collider and the three lights; model/camera/animator/controller come into
- * existence through the create menu (whole-node commands) instead.
+ * Adds one or more components to a node as a SINGLE undoable step. The
+ * add-component menu offers rigidBody, collider and the three lights;
+ * model/camera/animator/controller come into existence through the create
+ * menu (whole-node commands) instead. The array form is used by the
+ * rigid-body entry, which auto-adds a default collider — a rapier body
+ * without colliders has zero mass and would never react to gravity. Undo
+ * removes the components in reverse order (collider before body).
  */
 export function addComponentCommand(
     ctx: IEditorContext,
     nodeId: string,
-    json: TComponentJson
+    json: TComponentJson | TComponentJson[]
 ): IEditorCommand {
-    let createdLight: { parent: IGameObject; destroy: () => void } | undefined
+    const jsons = Array.isArray(json) ? json : [json]
+    let createdLights: Array<{ parent: IGameObject; destroy: () => void }> = []
+    const isLight = (type: string) =>
+        type === 'directionalLight' ||
+        type === 'pointLight' ||
+        type === 'spotLight'
     return {
-        label: `add ${json.type}`,
+        label:
+            jsons.length > 1
+                ? `add ${jsons.map((item) => item.type).join(' + ')}`
+                : `add ${jsons[0]!.type}`,
         async do() {
             const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
             if (!gameObject) {
                 return
             }
-            await applyComponent(json, {
-                scene: ctx.scene,
-                node: gameObject,
-                bindings: ctx.bindings,
-                assetBase: ctx.assetBase,
-            })
-            if (
-                json.type === 'directionalLight' ||
-                json.type === 'pointLight' ||
-                json.type === 'spotLight'
-            ) {
-                createdLight = [
-                    ...ctx.scene.directionalLights,
-                    ...ctx.scene.pointLights,
-                    ...ctx.scene.spotLights,
-                ]
-                    .reverse()
-                    .find((light) => light.parent === gameObject)
+            createdLights = []
+            for (const item of jsons) {
+                await applyComponent(item, {
+                    scene: ctx.scene,
+                    node: gameObject,
+                    bindings: ctx.bindings,
+                    assetBase: ctx.assetBase,
+                })
+                if (isLight(item.type)) {
+                    const light = [
+                        ...ctx.scene.directionalLights,
+                        ...ctx.scene.pointLights,
+                        ...ctx.scene.spotLights,
+                    ]
+                        .reverse()
+                        .find(
+                            (candidate) =>
+                                candidate.parent === gameObject &&
+                                !createdLights.includes(
+                                    candidate as unknown as {
+                                        parent: IGameObject
+                                        destroy: () => void
+                                    }
+                                )
+                        )
+                    if (light) {
+                        createdLights.push(
+                            light as unknown as {
+                                parent: IGameObject
+                                destroy: () => void
+                            }
+                        )
+                    }
+                }
             }
             ctx.onNodesChanged([nodeId])
         },
@@ -427,38 +597,115 @@ export function addComponentCommand(
             if (!gameObject) {
                 return
             }
-            switch (json.type) {
-                case 'rigidBody':
-                    gameObject.getComponent(EntityTypes.rigidBody)?.destroy()
-                    break
-                case 'collider': {
-                    const colliders = gameObject.getComponents(
-                        EntityTypes.collider
-                    )
-                    colliders[colliders.length - 1]?.destroy()
-                    break
-                }
-                case 'directionalLight':
-                case 'pointLight':
-                case 'spotLight':
-                    if (createdLight) {
-                        destroyLight(ctx.scene, createdLight)
-                        createdLight = undefined
+            for (let i = jsons.length - 1; i >= 0; i--) {
+                const item = jsons[i]!
+                switch (item.type) {
+                    case 'rigidBody':
+                        gameObject
+                            .getComponent(EntityTypes.rigidBody)
+                            ?.destroy()
+                        break
+                    case 'collider': {
+                        const colliders = gameObject.getComponents(
+                            EntityTypes.collider
+                        )
+                        colliders[colliders.length - 1]?.destroy()
+                        break
                     }
-                    break
-                case 'primitive': {
-                    const mesh = gameObject.getComponent(EntityTypes.mesh)
-                    if (mesh) {
-                        renderer.releaseMesh(mesh, ctx.scene)
-                        mesh.destroy()
+                    case 'directionalLight':
+                    case 'pointLight':
+                    case 'spotLight': {
+                        const light = createdLights.pop()
+                        if (light) {
+                            destroyLight(ctx.scene, light)
+                        }
+                        break
                     }
-                    ctx.bindings.clearSetting(gameObject.id, 'primitive')
-                    break
+                    case 'primitive': {
+                        const mesh = gameObject.getComponent(EntityTypes.mesh)
+                        if (mesh) {
+                            renderer.releaseMesh(mesh, ctx.scene)
+                            mesh.destroy()
+                        }
+                        ctx.bindings.clearSetting(gameObject.id, 'primitive')
+                        break
+                    }
+                    case 'script': {
+                        const scripts = gameObject.getComponents(
+                            EntityTypes.script
+                        )
+                        for (let i = scripts.length - 1; i >= 0; i--) {
+                            if (scripts[i]!.asset === item.asset) {
+                                scripts[i]!.destroy()
+                                break
+                            }
+                        }
+                        break
+                    }
+                    default:
+                        break
                 }
-                default:
-                    break
             }
             ctx.onNodesChanged([nodeId])
+        },
+    }
+}
+
+export function instantiatePrefabCommand(
+    ctx: IEditorContext,
+    prefab: IPrefabDocument,
+    parentNodeId: string | null
+): IEditorCommand & { rootId: string } {
+    const prepared = preparePrefabInstance(prefab, ctx.bindings, parentNodeId)
+    const addAssets = () => {
+        for (const [assetId, asset] of prepared.assets) {
+            ctx.bindings.assets.set(assetId, structuredClone(asset))
+        }
+    }
+    const removeAssets = () => {
+        for (const assetId of prepared.addedAssetIds) {
+            ctx.bindings.assets.delete(assetId)
+        }
+    }
+    return {
+        rootId: prepared.rootId,
+        label: `instantiate ${prefab.meta.name}`,
+        async do() {
+            addAssets()
+            try {
+                for (const nodeJson of prepared.nodes) {
+                    const parent =
+                        (nodeJson.parent !== null
+                            ? ctx.bindings.gameObjectByNodeId(nodeJson.parent)
+                            : undefined) ?? ctx.scene.root
+                    await instantiateNode(
+                        ctx.scene,
+                        nodeJson,
+                        parent,
+                        ctx.bindings,
+                        ctx.assetBase
+                    )
+                }
+            } catch (error) {
+                const root = ctx.bindings.gameObjectByNodeId(prepared.rootId)
+                if (root) {
+                    deepUnbind(ctx.scene, ctx.bindings, root)
+                    ctx.scene.destroyGameObject(root)
+                }
+                removeAssets()
+                throw error
+            }
+            ctx.onNodesChanged(prepared.nodes.map((node) => node.id))
+        },
+        undo() {
+            const root = ctx.bindings.gameObjectByNodeId(prepared.rootId)
+            if (root) {
+                deepUnbind(ctx.scene, ctx.bindings, root)
+                ctx.scene.destroyGameObject(root)
+            }
+            removeAssets()
+            ctx.onNodeRemoved(prepared.rootId)
+            ctx.onNodesChanged()
         },
     }
 }

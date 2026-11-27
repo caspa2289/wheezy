@@ -182,6 +182,15 @@ export class Renderer implements IRenderer {
     }
 
     /**
+     * Re-uploads one mesh's material parameter buffer after its material
+     * factors were mutated in place (editor material edits) — the values are
+     * baked into the uniform buffer at pipeline-build time.
+     */
+    public updateMaterialParams(mesh: IMesh, scene: IScene) {
+        this.#meshGpuData.updateMaterialParams(scene, mesh)
+    }
+
+    /**
      * Releases every remaining per-scene GPU resource the renderer tracks
      * (mesh data entries and the scene's skinning palette runs) — the GPU
      * half of `Scene.dispose`.
@@ -310,6 +319,8 @@ export class Renderer implements IRenderer {
         scene.onRender(deltaTime)
         const afterSceneUpdate = performance.now()
         Profiler.sample('sceneUpdate', afterSceneUpdate - frameStart)
+
+        scene.scripts.update(deltaTime)
 
         // animation playback runs right after the scene's game loop and
         // before the traversal, so play/stop/tweaks made in onRender apply

@@ -12,6 +12,7 @@ import {
     type IRaycastOptions,
     type IRigidBody,
     type TCharacterControllerHandle,
+    type TColliderShape,
     type TRigidBodyHandle,
     type TPhysicsContactCallback,
 } from '../../../types'
@@ -32,6 +33,7 @@ const MAX_SUBSTEPS_PER_FRAME = 5
 const scratchTranslation = vec3.create()
 const scratchRotation = [0, 0, 0, 1]
 const scratchMovement = vec3.create()
+const scratchScale: [number, number, number] = [1, 1, 1]
 // world-pose composition scratch (bodies under non-identity parents)
 const scratchWorldMatrix = mat4.identity()
 const scratchParentWorld = mat4.identity()
@@ -42,9 +44,12 @@ const scratchLocal = mat4.identity()
  * Scene-owned physics director (peer of AnimationSystem). Steps the backend
  * world at a fixed 60 Hz with an accumulator, drains contact events, then
  * syncs every non-static body's pose into its GameObject's Transform — IN
- * PLACE, overwriting the full matrix (bodies simulate rigid; the uniform
- * world scale captured at body creation is re-applied to the written basis
- * so scaled ancestors and skinning palettes survive the round trip).
+ * PLACE, overwriting the full matrix. Bodies simulate rigid: the write-back
+ * re-applies the PER-AXIS LOCAL scale captured at body creation (uniform and
+ * non-uniform editor scaling survive the round trip) on top of whatever
+ * scale the parent chain contributes. Collider shapes do NOT inherit the
+ * node's scale in rapier, so creation bakes the node's world scale into the
+ * shape dimensions (Unity-like: what you see is what collides).
  * Bodies already asleep before the frame's steps are skipped in
  * the sync (their pose cannot have changed).
  *
@@ -57,6 +62,12 @@ export class PhysicsSystem implements IPhysicsSystem {
     #backend: IPhysicsBackend = new RapierBackend()
     #ready = false
     #hasStepped = false
+    /**
+     * colliders/bodies changed since the last world step — rapier's query
+     * structures only see them after a step, and a DISABLED system (editor
+     * edit mode) never steps, so queries refresh lazily before raycasts
+     */
+    #queriesDirty = false
     #objectManager?: IObjectManager
     #accumulator = 0
     #gravity: Vec3 = vec3.create(0, -9.81, 0)
@@ -75,13 +86,13 @@ export class PhysicsSystem implements IPhysicsSystem {
     /** body handle → GameObject, for event/raycast resolution */
     #bodyOwners = new Map<TRigidBodyHandle, IGameObject>()
     /**
-     * body handle → uniform world scale (∛det of the basis) captured at
-     * creation — reapplied to the basis on every pose write-back. Bodies
-     * simulate rigid, but skinning palettes and scaled ancestors need the
-     * node's world scale preserved (Sketchfab/FBX models bake large root
-     * scales into ancestor matrices; dropping it shrinks skinned meshes).
+     * body handle → PER-AXIS LOCAL scale (basis column norms of the node's
+     * own matrix) captured at creation — reapplied to the local basis on
+     * every pose write-back, so non-uniform editor scaling survives the
+     * rigid simulation. Ancestor scale flows in naturally: the write-back
+     * multiplies by the parent's uniform world scale after inverting it.
      */
-    #bodyWorldScale = new Map<TRigidBodyHandle, number>()
+    #bodyLocalScale = new Map<TRigidBodyHandle, [number, number, number]>()
     /** handles known to be asleep at the end of the previous update */
     #sleeping = new Set<TRigidBodyHandle>()
     /** live character-controller backend handles (for dispose teardown) */
@@ -190,11 +201,32 @@ export class PhysicsSystem implements IPhysicsSystem {
         }
         if (collider.handle !== undefined && this.#ready) {
             this.#backend.destroyCollider(collider.handle)
+            this.#queriesDirty = true
         }
         collider.handle = undefined
         const index = this.#colliders.indexOf(collider)
         if (index !== -1) {
             this.#colliders.splice(index, 1)
+        }
+    }
+
+    /**
+     * Swaps a live collider's backend shape (editor dimension tweaks) and
+     * marks the query structures dirty so the next raycast sees the new
+     * extents. The component updates its own `shape` before calling. Before
+     * init this is a no-op — pending colliders are created from the current
+     * shape field at flush time.
+     */
+    reshapeCollider(collider: ICollider, shape: TColliderShape) {
+        if (collider.handle !== undefined && this.#ready) {
+            // component dims are LOCAL (inspectors show them, gizmos multiply
+            // them by the node scale) — the backend carries world-scaled dims,
+            // so reshapes bake exactly like creation does
+            this.#backend.reshapeCollider(
+                collider.handle,
+                this.#bakedShape(collider.parent, shape)
+            )
+            this.#queriesDirty = true
         }
     }
 
@@ -219,8 +251,9 @@ export class PhysicsSystem implements IPhysicsSystem {
         const handle = body.handle
         if (handle !== undefined && this.#ready) {
             this.#backend.destroyBody(handle)
+            this.#queriesDirty = true
             this.#bodyOwners.delete(handle)
-            this.#bodyWorldScale.delete(handle)
+            this.#bodyLocalScale.delete(handle)
             this.#sleeping.delete(handle)
             for (const [key, set] of this.#activePairs) {
                 if (key === handle) {
@@ -399,6 +432,7 @@ export class PhysicsSystem implements IPhysicsSystem {
         }
         if (steps > 0) {
             this.#hasStepped = true
+            this.#queriesDirty = false
         }
         if (steps === 0) {
             // includes the first frame's dt = 0 — nothing moved; events and
@@ -435,18 +469,7 @@ export class PhysicsSystem implements IPhysicsSystem {
                 scratchRotation
             )
             quatToMat4(scratchRotation, scratchTranslation, scratchWorldMatrix)
-            // re-apply the creation-time world scale to the basis — a rigid
-            // unit-basis write-back would shrink skinned meshes whose joint
-            // world matrices carry an ancestor scale (the palette is
-            // jointWorld × inverseBind, so the basis norm is load-bearing)
-            const scale = this.#bodyWorldScale.get(handle) ?? 1
-            if (scale !== 1) {
-                for (let i = 0; i < 3; i++) {
-                    scratchWorldMatrix[i]! *= scale
-                    scratchWorldMatrix[4 + i]! *= scale
-                    scratchWorldMatrix[8 + i]! *= scale
-                }
-            }
+            const localScale = this.#bodyLocalScale.get(handle)
             if (this.#objectManager) {
                 // world pose → local: inverse(parentWorld) × worldPose.
                 // Parents of a body that are themselves bodies must be
@@ -462,10 +485,50 @@ export class PhysicsSystem implements IPhysicsSystem {
                     scratchWorldMatrix,
                     scratchLocal
                 )
+                // the inverse strips the parent's scale and the simulated
+                // basis is unit — re-apply (parent uniform scale × per-axis
+                // local scale) so scaled ancestors (skinning palettes need
+                // the norms) and the node's own scaling survive the rigid
+                // write-back
+                this.#applyBodyScale(
+                    scratchLocal,
+                    scratchParentWorld,
+                    localScale
+                )
                 mat4.copy(scratchLocal, body.parent.transform.matrix)
             } else {
+                this.#applyBodyScale(scratchWorldMatrix, null, localScale)
                 mat4.copy(scratchWorldMatrix, body.parent.transform.matrix)
             }
+        }
+    }
+
+    /**
+     * multiplies each basis column by parentUniformScale × localScale[axis].
+     * The parent contribution uses the uniform ∛det approximation (a
+     * non-uniformly scaled AND rotated parent is inherently shear-ambiguous);
+     * the body's own per-axis scale is kept exactly.
+     */
+    #applyBodyScale(
+        matrix: Mat4,
+        parentWorld: Mat4 | null,
+        localScale?: [number, number, number]
+    ) {
+        if (!localScale) {
+            return
+        }
+        let parentScale = 1
+        if (parentWorld) {
+            const det = mat4.determinant(parentWorld)
+            if (Number.isFinite(det) && det > 1e-12) {
+                parentScale = Math.cbrt(det)
+            }
+        }
+        for (let i = 0; i < 3; i++) {
+            const s = parentScale * localScale[i]!
+            matrix[i]! *= s
+            matrix[4 + i]! *= s
+            matrix[8 + i]! *= s
         }
     }
 
@@ -473,12 +536,21 @@ export class PhysicsSystem implements IPhysicsSystem {
      * Rapier's query structures (broadphase/QBVH) are only populated by
      * world.step — a character sweep or raycast issued before the very first
      * step finds NO obstacles and passes through everything. Runs one warm-up
-     * step lazily so queries are meaningful from the first frame.
+     * step lazily so queries are meaningful from the first frame. Colliders
+     * created/destroyed LATER are equally invisible until the next step, and
+     * a disabled system (editor edit mode) never steps — those changes mark
+     * `#queriesDirty` and are flushed here with a non-simulating refresh.
      */
     #ensureStepped() {
         if (!this.#hasStepped) {
             this.#hasStepped = true
+            this.#queriesDirty = false
             this.#backend.step(FIXED_STEP_SECONDS)
+            return
+        }
+        if (this.#queriesDirty) {
+            this.#queriesDirty = false
+            this.#backend.refreshQueries()
         }
     }
 
@@ -554,13 +626,17 @@ export class PhysicsSystem implements IPhysicsSystem {
             translation: scratchTranslation,
             rotation: scratchRotation,
         })
+        this.#queriesDirty = true
         this.#bodyOwners.set(body.handle, body.parent)
-        // uniform world scale (∛det of the basis) — re-applied on every pose
-        // write-back; non-uniform scales are approximated by this average
-        this.#bodyWorldScale.set(
-            body.handle,
-            Math.cbrt(mat4.determinant(matrix))
-        )
+        // per-axis LOCAL scale (basis column norms of the node's own matrix)
+        // — re-applied on every pose write-back; ancestor scale is supplied
+        // by the parent's world matrix at write-back time
+        const local = body.parent.transform.matrix
+        this.#bodyLocalScale.set(body.handle, [
+            Math.hypot(local[0]!, local[1]!, local[2]!) || 1,
+            Math.hypot(local[4]!, local[5]!, local[6]!) || 1,
+            Math.hypot(local[8]!, local[9]!, local[10]!) || 1,
+        ])
     }
 
     #createCollider(collider: ICollider) {
@@ -570,12 +646,104 @@ export class PhysicsSystem implements IPhysicsSystem {
                 'Wheezy physics: Collider has no registered RigidBody on its GameObject'
             )
         }
+        // rapier colliders do NOT inherit the body's transform scale — bake
+        // the node's world scale into the shape dimensions (and the offset)
+        // so collision matches the scaled visuals (Unity-like). Per-axis
+        // world norms are exact for scale-only or rotation-only ancestry and
+        // an approximation when both mix. Component `shape` stays in LOCAL
+        // dims (what inspectors show and gizmos render × node scale).
+        const s = this.#nodeWorldScale(collider.parent, scratchScale)
+        const scaled =
+            Math.abs(s[0] - 1) > 1e-6 ||
+            Math.abs(s[1] - 1) > 1e-6 ||
+            Math.abs(s[2] - 1) > 1e-6
         collider.handle = this.#backend.createCollider(body.handle, {
-            shape: collider.shape,
-            offset: collider.offset,
+            shape: scaled
+                ? scaleColliderShape(collider.shape, s[0], s[1], s[2])
+                : collider.shape,
+            offset: scaled
+                ? vec3.create(
+                      collider.offset[0]! * s[0],
+                      collider.offset[1]! * s[1],
+                      collider.offset[2]! * s[2]
+                  )
+                : collider.offset,
             collisionGroups: packCollisionLayers(collider.layers),
             density: collider.density,
         })
+        this.#queriesDirty = true
+    }
+
+    /** per-axis world scale of a node (basis column norms); identity without an objectManager */
+    #nodeWorldScale(
+        gameObject: IGameObject,
+        out: [number, number, number]
+    ): [number, number, number] {
+        const world = this.#objectManager
+            ? this.#objectManager.resolveWorldMatrix(
+                  gameObject,
+                  scratchWorldMatrix
+              )
+            : gameObject.transform.matrix
+        out[0] = Math.hypot(world[0]!, world[1]!, world[2]!) || 1
+        out[1] = Math.hypot(world[4]!, world[5]!, world[6]!) || 1
+        out[2] = Math.hypot(world[8]!, world[9]!, world[10]!) || 1
+        return out
+    }
+
+    /** shape with the node's world scale baked in (passthrough at scale 1) */
+    #bakedShape(
+        gameObject: IGameObject,
+        shape: TColliderShape
+    ): TColliderShape {
+        const s = this.#nodeWorldScale(gameObject, scratchScale)
+        if (
+            Math.abs(s[0] - 1) < 1e-6 &&
+            Math.abs(s[1] - 1) < 1e-6 &&
+            Math.abs(s[2] - 1) < 1e-6
+        ) {
+            return shape
+        }
+        return scaleColliderShape(shape, s[0], s[1], s[2])
+    }
+}
+
+/** bakes a per-axis scale into a COPY of a collider shape (primitives only; hull/trimesh point clouds are left unscaled) */
+function scaleColliderShape(
+    shape: TColliderShape,
+    sx: number,
+    sy: number,
+    sz: number
+): TColliderShape {
+    switch (shape.type) {
+        case 'box':
+            return {
+                type: 'box',
+                halfExtents: vec3.create(
+                    shape.halfExtents[0]! * sx,
+                    shape.halfExtents[1]! * sy,
+                    shape.halfExtents[2]! * sz
+                ),
+            }
+        case 'sphere':
+            return {
+                type: 'sphere',
+                radius: shape.radius * Math.max(sx, sy, sz),
+            }
+        case 'capsule':
+            return {
+                type: 'capsule',
+                halfHeight: shape.halfHeight * sy,
+                radius: shape.radius * Math.max(sx, sz),
+            }
+        case 'cylinder':
+            return {
+                type: 'cylinder',
+                halfHeight: shape.halfHeight * sy,
+                radius: shape.radius * Math.max(sx, sz),
+            }
+        default:
+            return shape
     }
 }
 

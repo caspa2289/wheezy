@@ -13,7 +13,7 @@ import { PhysicsGizmo } from './PhysicsGizmo'
  * disposer that releases gizmo parts when a light is destroyed (markers hang
  * under `scene.root`, OUTSIDE a destroyed object's subtree, so subtree
  * teardown does not cover them). The editor registers its own syncers
- * instead, gated on its toolbar toggles.
+ * instead, gated on its View-menu toggles.
  */
 
 export { LightGizmo } from './LightGizmo'

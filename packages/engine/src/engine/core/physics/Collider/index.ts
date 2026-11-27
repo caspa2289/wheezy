@@ -16,18 +16,21 @@ import { DEFAULT_COLLISION_LAYERS } from '../CollisionLayers'
 /**
  * Collision-shape component. Requires a RigidBody on the same GameObject,
  * created BEFORE the collider (the body handle anchors the shape in the
- * backend world). Several colliders per body are legal.
+ * backend world). Several colliders per body are legal. Dimensions are
+ * editable live through `reshape` (the backend swaps the shape in place);
+ * everything else is construction-only.
  */
 export class Collider
     extends Component<EntityTypes.collider>
     implements ICollider
 {
-    readonly shape: TColliderShape
+    shape: TColliderShape
     readonly offset: Vec3
     readonly layers: ICollisionLayerMask
     readonly density?: number
     handle?: TColliderHandle
 
+    #shapeVersion = 0
     #physics: IPhysicsSystem
 
     constructor(
@@ -51,10 +54,26 @@ export class Collider
         physics.registerCollider(this)
     }
 
+    /** bumped by `reshape` — lets gizmos/caches detect dimension changes */
+    get shapeVersion(): number {
+        return this.#shapeVersion
+    }
+
     /**
-     * editor-inspector schemas — shape, offset, layers and density are
-     * construction-only (the backend has no in-place reshape), so the
-     * interesting values are read-only
+     * Swaps the shape of the LIVE collider (editor dimension tweaks): the
+     * backend replaces its shape in place — no rebuild, no re-registration.
+     * Only the primitive shapes (box/sphere/capsule/cylinder) are supported.
+     */
+    reshape(shape: TColliderShape) {
+        this.shape = shape
+        this.#shapeVersion++
+        this.#physics.reshapeCollider(this, shape)
+    }
+
+    /**
+     * editor-inspector schemas — the shape's DIMENSIONS are live-editable
+     * via `reshape`; offset, layers and density are construction-only (the
+     * backend has no in-place swap for them), so they stay read-only.
      */
     override describe(): IPropertySchema[] {
         const schemas: IPropertySchema[] = [
@@ -64,6 +83,70 @@ export class Collider
                 kind: 'string',
                 get: () => this.shape.type,
             },
+        ]
+        const shape = this.shape
+        if (shape.type === 'box') {
+            const axes = ['X', 'Y', 'Z'] as const
+            axes.forEach((axis, index) => {
+                schemas.push({
+                    key: `size${axis}`,
+                    label: `Size ${axis}`,
+                    kind: 'number',
+                    min: 0.001,
+                    step: 0.1,
+                    get: () => shape.halfExtents[index]! * 2,
+                    set: (value) => {
+                        const halfExtents = vec3.clone(shape.halfExtents)
+                        halfExtents[index] = Math.max(
+                            0.0005,
+                            (value as number) / 2
+                        )
+                        this.reshape({ type: 'box', halfExtents })
+                    },
+                })
+            })
+        } else if (
+            shape.type === 'sphere' ||
+            shape.type === 'capsule' ||
+            shape.type === 'cylinder'
+        ) {
+            schemas.push({
+                key: 'radius',
+                label: 'Radius',
+                kind: 'number',
+                min: 0.001,
+                step: 0.1,
+                get: () => shape.radius,
+                set: (value) => {
+                    const radius = Math.max(0.0005, value as number)
+                    this.reshape(
+                        shape.type === 'sphere'
+                            ? { type: 'sphere', radius }
+                            : { ...shape, radius }
+                    )
+                },
+            })
+            if (shape.type !== 'sphere') {
+                schemas.push({
+                    key: 'height',
+                    label:
+                        shape.type === 'capsule'
+                            ? 'Height (cylinder)'
+                            : 'Height',
+                    kind: 'number',
+                    min: 0.001,
+                    step: 0.1,
+                    get: () => shape.halfHeight * 2,
+                    set: (value) => {
+                        this.reshape({
+                            ...shape,
+                            halfHeight: Math.max(0.0005, value as number) / 2,
+                        })
+                    },
+                })
+            }
+        }
+        schemas.push(
             {
                 key: 'layersMembership',
                 label: 'Layers: membership',
@@ -75,8 +158,8 @@ export class Collider
                 label: 'Layers: filter',
                 kind: 'number',
                 get: () => this.layers.filter,
-            },
-        ]
+            }
+        )
         if (this.density !== undefined) {
             schemas.push({
                 key: 'density',

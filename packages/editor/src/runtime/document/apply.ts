@@ -15,7 +15,7 @@ import {
     type IDocumentNode,
     type IEnvironmentJson,
     type ISceneDocument,
-    SCENE_FORMAT,
+    normalizeSceneDocument,
 } from './types'
 
 export interface IApplyOptions {
@@ -27,7 +27,7 @@ export interface IApplyOptions {
 const CUBEMAP_FACES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'] as const
 
 /**
- * Instantiates a `wheezy-scene/1` document into a live scene: fills the
+ * Instantiates a normalized scene document into a live scene: fills the
  * bindings' asset registry, applies the environment onto the renderer,
  * then creates the nodes IN DOCUMENT ORDER (parents before children — the
  * loader throws on a forward parent reference).
@@ -41,11 +41,7 @@ export async function applyDocument(
     bindings: DocumentBindings,
     options?: IApplyOptions
 ): Promise<void> {
-    if (document.format !== SCENE_FORMAT) {
-        throw new Error(
-            `wheezy editor: unsupported scene format '${document.format}' (expected '${SCENE_FORMAT}')`
-        )
-    }
+    document = normalizeSceneDocument(document)
     const assetBase = options?.assetBase ?? '/project/'
 
     for (const [assetId, asset] of Object.entries(document.assets ?? {})) {

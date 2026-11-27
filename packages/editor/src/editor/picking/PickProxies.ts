@@ -6,10 +6,12 @@ import {
     type IMesh,
     type IScene,
     type ISkin,
+    PerspectiveCamera,
     PhysicsLayer,
     RigidBody,
     Transform,
 } from '@wheezy/engine'
+import { type ILightSourceV2 } from '@wheezy/engine/src/engine/core/lights/LightSourceV2'
 import { mat4, type Mat4, vec3, type Vec3 } from 'wgpu-matrix'
 import { type DocumentBindings } from '../../runtime'
 
@@ -28,6 +30,17 @@ export const EDITOR_PICK_LAYERS = {
     filter: PhysicsLayer.EDITOR,
 }
 
+/**
+ * Priority pick layer for gizmo-anchored proxies (meshless light nodes):
+ * the Picker raycasts GIZMO before EDITOR so a visible gizmo wins against
+ * scene geometry it overlaps (the directional gizmo sits at the world
+ * origin, potentially inside a model's proxy).
+ */
+export const GIZMO_PICK_LAYERS = {
+    membership: PhysicsLayer.GIZMO,
+    filter: PhysicsLayer.GIZMO,
+}
+
 /** half-size of the icon box for meshless nodes (lights, cameras, empties) */
 const ICON_HALF = 0.125
 /** proxies never degenerate below this half-extent per axis */
@@ -39,6 +52,7 @@ export interface IAabb {
 }
 
 const scratchWorld = mat4.identity() as Mat4
+const scratchGizmoWorld = mat4.identity() as Mat4
 const scratchCorner = vec3.create()
 const scratchJointWorld = mat4.identity() as Mat4
 const scratchPalette = mat4.identity() as Mat4
@@ -432,8 +446,10 @@ function addMeshBounds(scene: IScene, gameObject: IGameObject, aabb: IAabb) {
 export function computeNodeAabb(
     scene: IScene,
     bindings: DocumentBindings,
-    gameObject: IGameObject
+    gameObject: IGameObject,
+    options?: { colliders?: boolean }
 ): IAabb {
+    const includeColliders = options?.colliders !== false
     const aabb: IAabb = {
         min: vec3.create(Infinity, Infinity, Infinity),
         max: vec3.create(-Infinity, -Infinity, -Infinity),
@@ -441,8 +457,10 @@ export function computeNodeAabb(
 
     const walk = (go: IGameObject, isRoot: boolean) => {
         addMeshBounds(scene, go, aabb)
-        for (const box of colliderLocalBox(go)) {
-            expandLocalBox(scene, go, aabb, box.center, box.half)
+        if (includeColliders) {
+            for (const box of colliderLocalBox(go)) {
+                expandLocalBox(scene, go, aabb, box.center, box.half)
+            }
         }
         if (!isRoot) {
             return
@@ -534,18 +552,34 @@ export class PickProxies {
         if (!target || this.#proxies.has(nodeId)) {
             return
         }
-        const aabb = computeNodeAabb(this.#scene, this.#bindings, target)
-        const center = vec3.scale(
-            vec3.add(aabb.min, aabb.max, vec3.create()),
-            0.5,
-            vec3.create()
-        )
-        const size = vec3.sub(aabb.max, aabb.min, vec3.create())
-        const halfExtents = vec3.create(
-            Math.max(size[0]! / 2, MIN_HALF),
-            Math.max(size[1]! / 2, MIN_HALF),
-            Math.max(size[2]! / 2, MIN_HALF)
-        )
+
+        // meshless light nodes are anchored at their gizmo's world position
+        // (directional gizmos render at the world origin, far from the node
+        // itself) so the click target is what the user actually sees
+        const gizmoAnchor = this.#gizmoAnchorOf(target)
+
+        let center: Vec3
+        let halfExtents: Vec3
+        let layers: { membership: number; filter: number }
+        if (gizmoAnchor) {
+            center = vec3.clone(gizmoAnchor)
+            halfExtents = vec3.create(ICON_HALF, ICON_HALF, ICON_HALF)
+            layers = { ...GIZMO_PICK_LAYERS }
+        } else {
+            const aabb = computeNodeAabb(this.#scene, this.#bindings, target)
+            center = vec3.scale(
+                vec3.add(aabb.min, aabb.max, vec3.create()),
+                0.5,
+                vec3.create()
+            )
+            const size = vec3.sub(aabb.max, aabb.min, vec3.create())
+            halfExtents = vec3.create(
+                Math.max(size[0]! / 2, MIN_HALF),
+                Math.max(size[1]! / 2, MIN_HALF),
+                Math.max(size[2]! / 2, MIN_HALF)
+            )
+            layers = { ...EDITOR_PICK_LAYERS }
+        }
 
         const proxy = new GameObject()
         proxy.name = `pick (${target.name})`
@@ -555,11 +589,38 @@ export class PickProxies {
         new RigidBody(proxy, this.#scene.physics, { type: 'static' })
         new Collider(proxy, this.#scene.physics, {
             shape: { type: 'box', halfExtents },
-            layers: { ...EDITOR_PICK_LAYERS },
+            layers,
         })
 
         this.#proxies.set(nodeId, proxy)
         this.#nodeIdByProxy.set(proxy.id, nodeId)
+    }
+
+    /**
+     * The gizmo world anchor for a MESHLESS light or camera node — where its
+     * visible gizmo renders and therefore where its pick proxy belongs
+     * (directional light gizmos sit at the world origin, far from the node).
+     * Nodes with their own bounds (mesh/collider/model) pick through those
+     * instead; other meshless nodes fall back to the regular AABB path.
+     */
+    #gizmoAnchorOf(target: IGameObject): Vec3 | undefined {
+        const hasOwnBounds =
+            target.getComponent(EntityTypes.mesh) !== undefined ||
+            target.getComponents(EntityTypes.collider).length > 0 ||
+            this.#bindings.modelRootOf(target.id) !== undefined
+        if (hasOwnBounds) {
+            return undefined
+        }
+        if (target instanceof PerspectiveCamera) {
+            const world = this.#scene.objectManager.resolveWorldMatrix(
+                target,
+                scratchGizmoWorld
+            )
+            return vec3.create(world[12]!, world[13]!, world[14]!)
+        }
+        const light = target.getComponents(EntityTypes.light)[0] as
+            ILightSourceV2 | undefined
+        return light?.gizmoPosition ?? undefined
     }
 
     removeNode(nodeId: string) {

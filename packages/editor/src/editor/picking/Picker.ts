@@ -1,14 +1,20 @@
 import { type IScene } from '@wheezy/engine'
 import { vec3 } from 'wgpu-matrix'
-import { EDITOR_PICK_LAYERS, type PickProxies } from './PickProxies'
+import {
+    EDITOR_PICK_LAYERS,
+    GIZMO_PICK_LAYERS,
+    type PickProxies,
+} from './PickProxies'
 import { screenRay, type IScreenRay } from './screenRay'
 
 /**
  * Viewport picking: LMB click → mouse ray → `physics.raycast` against the
  * EDITOR-layer pick proxies (the user-mandated picking path — no bespoke
- * intersection math). Click vs camera-drag is disambiguated by a 4px
- * movement threshold between pointerdown and pointerup; the look button is
- * RMB so LMB is free for selection.
+ * intersection math). Gizmo-anchored proxies (GIZMO layer, meshless light
+ * nodes) are raycast FIRST while light gizmos are visible, so a gizmo wins
+ * against scene geometry it overlaps. Click vs camera-drag is disambiguated
+ * by a 4px movement threshold between pointerdown and pointerup; the look
+ * button is RMB so LMB is free for selection.
  */
 
 const CLICK_SLOP_PX = 4
@@ -18,11 +24,17 @@ export interface IPickerHandlers {
     onSelect: (nodeId: string | null) => void
 }
 
+export interface IPickerOptions {
+    /** whether gizmo-anchored (GIZMO-layer) proxies are visible/pickable */
+    gizmoProxiesVisible?: () => boolean
+}
+
 export class Picker {
     #scene: IScene
     #canvas: HTMLCanvasElement
     #proxies: PickProxies
     #handlers: IPickerHandlers
+    #options: IPickerOptions
     #ray: IScreenRay = { origin: vec3.create(), direction: vec3.create() }
     #downX = 0
     #downY = 0
@@ -35,14 +47,18 @@ export class Picker {
         scene: IScene,
         canvas: HTMLCanvasElement,
         proxies: PickProxies,
-        handlers: IPickerHandlers
+        handlers: IPickerHandlers,
+        options?: IPickerOptions
     ) {
         this.#scene = scene
         this.#canvas = canvas
         this.#proxies = proxies
         this.#handlers = handlers
+        this.#options = options ?? {}
         this.#listen(canvas, 'pointerdown', this.#onPointerDown)
-        this.#listen(canvas, 'pointerup', this.#onPointerUp)
+        // pointerup on window: a click released just outside the canvas
+        // (over a docked panel) still completes the selection
+        this.#listen(window, 'pointerup', this.#onPointerUp)
     }
 
     detach() {
@@ -99,6 +115,21 @@ export class Picker {
         )
         if (!ray) {
             return null
+        }
+        // gizmo-anchored proxies take priority over scene-geometry proxies
+        if (this.#options.gizmoProxiesVisible?.()) {
+            const gizmoHit = this.#scene.physics.raycast(
+                ray.origin,
+                ray.direction,
+                PICK_DISTANCE,
+                { layers: { ...GIZMO_PICK_LAYERS } }
+            )
+            if (gizmoHit) {
+                const nodeId = this.#proxies.nodeIdFor(gizmoHit.gameObject.id)
+                if (nodeId) {
+                    return nodeId
+                }
+            }
         }
         const hit = this.#scene.physics.raycast(
             ray.origin,

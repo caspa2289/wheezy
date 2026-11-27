@@ -60,8 +60,9 @@ export class Transform
     }
 
     /**
-     * Decomposed T/R/S property schemas for editor inspectors. Rotation is
-     * XYZ euler in DEGREES (the `rotateDegreesEuler` convention: the matrix's
+     * Decomposed T/R/S property schemas for editor inspectors. All three are
+     * LOCAL (parent-relative) values, and labeled as such. Rotation is XYZ
+     * euler in DEGREES (the `rotateDegreesEuler` convention: the matrix's
      * rotation part is Rx·Ry·Rz); setting rotation or scale recomposes the
      * whole matrix in place (never reassigning `matrix` — the position view
      * aliases its buffer).
@@ -70,7 +71,7 @@ export class Transform
         return [
             {
                 key: 'position',
-                label: 'Position',
+                label: 'Local Position',
                 kind: 'vec3',
                 get: () => vec3.clone(this.#position as unknown as Vec3),
                 set: (value) => {
@@ -79,7 +80,7 @@ export class Transform
             },
             {
                 key: 'rotation',
-                label: 'Rotation (°)',
+                label: 'Local Rotation (°)',
                 kind: 'vec3',
                 get: () => this.#eulerDegrees(),
                 set: (value) => {
@@ -88,7 +89,7 @@ export class Transform
             },
             {
                 key: 'scale',
-                label: 'Scale',
+                label: 'Local Scale',
                 kind: 'vec3',
                 get: () => this.#scaleVec(),
                 set: (value) => {

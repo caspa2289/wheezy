@@ -1,14 +1,24 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
-import type { ISceneDocument } from '../src/runtime/document/types'
+import {
+    normalizeSceneDocument,
+    type ISceneDocument,
+} from '../src/runtime/document/types'
+import { generateApp } from './codegen'
 
 /**
  * The scene → standalone webapp compiler (server-side; runs inside the
  * editor dev server or the `editor:export` CLI). Generates a self-contained
- * Bun workspace member under `packages/exports/<name>/` that imports ONLY
- * `@wheezy/engine` + `@wheezy/editor/runtime` (no editor DOM code):
+ * Bun workspace member under `packages/exports/<name>/` written as
+ * hand-written-style code: `scripts/codegen.ts` reconstructs the document
+ * into `src/main.ts` (plain `@wheezy/engine` API calls — no editor runtime,
+ * no document JSON at runtime), copying the gameplay sources the scene uses
+ * (primitives, CharacterController) into `src/` as the app's own code:
  *
- *   index.html / index.ts      boot: initEngine → fetch document → loadScene
- *   static/scene.wheezy.json   the serialized document
+ *   index.html / index.ts      boot: initEngine → buildScene() → render
+ *   src/main.ts                the generated scene builder
+ *   src/primitives.ts          copied when the scene uses primitives
+ *   src/CharacterController.ts copied when the scene uses characters
+ *   src/scripts/…             TypeScript behavior modules and their local imports
  *   static/assets/…            only the assets the document references
  *   dev.ts / scripts/build.ts  serve (:6980) / Bun.build → dist
  *   package.json / bunfig.toml workspace deps + shared wgsl plugin
@@ -41,21 +51,13 @@ const htmlTemplate = (title: string) => `<!doctype html>
 `
 
 const indexTs = `import { engine, initEngine } from '@wheezy/engine'
-import { loadScene } from '@wheezy/editor/runtime'
+import { buildScene } from './src/main'
 
 const canvas = document.getElementById('webgpu-canvas') as HTMLCanvasElement
 
 const run = async () => {
     await initEngine({ canvas, autoResize: true })
-
-    const response = await fetch('./static/scene.wheezy.json')
-    if (!response.ok) {
-        throw new Error(\`scene load failed (HTTP \${response.status})\`)
-    }
-    const scene = await loadScene(await response.json(), {
-        assetBase: './static/',
-    })
-    engine.scene = scene
+    engine.scene = await buildScene(canvas)
     engine.render()
 }
 
@@ -127,7 +129,7 @@ const packageJson = (name: string) =>
             },
             dependencies: {
                 '@wheezy/engine': '0.1.0',
-                '@wheezy/editor': '0.1.0',
+                'wgpu-matrix': '3.0.1',
             },
         },
         null,
@@ -143,6 +145,7 @@ export async function exportApp(
     projectDir: string,
     exportsRoot: string
 ): Promise<IExportResult> {
+    document = normalizeSceneDocument(document)
     const name = sanitizeName(document.meta?.name ?? 'game')
     const dir = `${exportsRoot}/${name}`.replaceAll('\\', '/')
 
@@ -158,6 +161,7 @@ export async function exportApp(
     }
     mkdirSync(`${dir}/static/assets`, { recursive: true })
     mkdirSync(`${dir}/scripts`, { recursive: true })
+    mkdirSync(`${dir}/src`, { recursive: true })
 
     let filesWritten = 0
     const write = async (path: string, data: string | Blob | ArrayBuffer) => {
@@ -165,10 +169,52 @@ export async function exportApp(
         filesWritten++
     }
 
-    await write(
-        `${dir}/static/scene.wheezy.json`,
-        JSON.stringify(document, null, 2)
-    )
+    // reconstruct the document as hand-written-style engine code
+    const generated = generateApp(document)
+    await write(`${dir}/src/main.ts`, generated.main)
+    if (generated.needsPrimitives) {
+        const primitives = await Bun.file(
+            `${import.meta.dir}/../src/runtime/primitives.ts`
+        ).text()
+        // the document types module is editor-internal — inline the one type
+        // the primitives helper needs so src/ stands alone
+        await write(
+            `${dir}/src/primitives.ts`,
+            primitives
+                .replace(
+                    /import \{ type TPrimitiveKind \} from '\.\/document\/types'\r?\n/,
+                    ''
+                )
+                .replace(
+                    /export type \{ TPrimitiveKind \}/,
+                    `export type TPrimitiveKind = 'cube' | 'sphere' | 'plane' | 'capsule'`
+                )
+        )
+    }
+    if (generated.needsCharacterController) {
+        await write(
+            `${dir}/src/CharacterController.ts`,
+            await Bun.file(
+                `${import.meta.dir}/../src/runtime/gameplay/CharacterController.ts`
+            ).text()
+        )
+        await write(
+            `${dir}/src/FPSController.ts`,
+            await Bun.file(
+                `${import.meta.dir}/../src/runtime/gameplay/FPSController.ts`
+            ).text()
+        )
+    }
+    if (generated.needsScripts) {
+        const scriptsDir = `${projectDir}/scripts`
+        for await (const file of new Bun.Glob('**/*.ts').scan(scriptsDir)) {
+            const relative = file.replaceAll('\\', '/')
+            await write(
+                `${dir}/src/scripts/${relative}`,
+                Bun.file(`${scriptsDir}/${relative}`)
+            )
+        }
+    }
 
     // copy only the assets the document references
     for (const asset of Object.values(document.assets ?? {})) {

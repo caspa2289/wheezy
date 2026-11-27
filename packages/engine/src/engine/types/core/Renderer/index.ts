@@ -51,6 +51,12 @@ export interface IRenderer {
      * `isPipelineBuilt` (mesh removal / GameObject destruction)
      */
     releaseMesh: (mesh: IMesh, scene: IScene) => void
+    /**
+     * re-uploads one mesh's material parameter buffer (baseColorFactor,
+     * metallic/roughness) after the material object was mutated in place —
+     * the factors are baked at pipeline build, so live edits need this
+     */
+    updateMaterialParams: (mesh: IMesh, scene: IScene) => void
     /** releases every per-scene GPU resource the renderer tracks (scene disposal) */
     releaseScene: (scene: IScene) => void
     /**

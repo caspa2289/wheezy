@@ -14,13 +14,19 @@ import { type DocumentBindings } from '../../runtime'
 import { screenRay, type IScreenRay } from '../picking/screenRay'
 
 /**
- * Transform gizmo: translate (arrows) / rotate (rings) / scale (shaft + tip
- * cube) handles on the selected node, drawn under the `__editor` subtree
- * with the procedural-mesh recipe. Handle picking and dragging are
- * editor-side screen/plane math (handles are transient UI, NOT physics
- * colliders — object picking stays the physics-raycast path). A drag writes
- * the live matrix directly for preview; the caller commits ONE undoable
- * command on pointer-up via `endDrag()`'s {from, to} matrices.
+ * Transform gizmo: translate (arrows + two-axis plane quads) / rotate (rings)
+ * / scale (shaft + tip cube) handles on the selected node, drawn under the
+ * `__editor` subtree with the procedural-mesh recipe. Handles follow WORLD
+ * axes by default or the node's own basis in LOCAL space (`setSpace`, the
+ * Unity-style toggle). Handle picking and dragging are editor-side
+ * screen/plane math (handles are transient UI, NOT physics colliders —
+ * object picking stays the physics-raycast path).
+ *
+ * Drags are measured in world space and converted through the inverse of the
+ * parent's world matrix before being written into the node's LOCAL matrix, so
+ * on-screen motion matches the cursor under rotated/scaled ancestors. A drag
+ * writes the live matrix directly for preview; the caller commits ONE
+ * undoable command on pointer-up via `endDrag()`'s {from, to} matrices.
  *
  * The gizmo keeps a constant screen size: `sync(camera)` repositions it at
  * the node's world pivot and scales it by camera distance every frame.
@@ -28,6 +34,32 @@ import { screenRay, type IScreenRay } from '../picking/screenRay'
 
 export type TTransformTool = 'translate' | 'rotate' | 'scale'
 export type TGizmoAxis = 'x' | 'y' | 'z'
+/** translate-only plane handles, named by the two axes they span */
+export type TGizmoPlane = 'xy' | 'xz' | 'yz'
+export type TGizmoHandle = TGizmoAxis | TGizmoPlane
+/**
+ * Handle orientation space: 'world' (default, Unity's global mode) or
+ * 'local' (handles follow the node's own basis, Unity's local mode)
+ */
+export type TGizmoSpace = 'world' | 'local'
+
+const AXIS_PLANES: TGizmoPlane[] = ['xy', 'xz', 'yz']
+
+const PLANE_AXES: Record<TGizmoPlane, [TGizmoAxis, TGizmoAxis]> = {
+    xy: ['x', 'y'],
+    xz: ['x', 'z'],
+    yz: ['y', 'z'],
+}
+
+/** plane quads borrow the color of the axis they are normal to (Unity) */
+const PLANE_MATERIAL_AXIS: Record<TGizmoPlane, TGizmoAxis> = {
+    xy: 'z',
+    xz: 'y',
+    yz: 'x',
+}
+
+const isPlane = (handle: TGizmoHandle): handle is TGizmoPlane =>
+    handle.length === 2
 
 const HANDLE_LENGTH = 1.0
 const SHAFT_LENGTH = 0.72
@@ -40,6 +72,10 @@ const RING_THICKNESS = 0.016
 const RING_SEGMENTS = 48
 const GIZMO_SCREEN_FACTOR = 0.16
 const HANDLE_HIT_PX = 10
+/** translate plane quads: inner offset and size in handle-length units */
+const PLANE_INNER = 0.16
+const PLANE_SIZE = 0.24
+const PLANE_THICKNESS = 0.006
 
 const AXIS_COLORS: Record<TGizmoAxis, Vec3> = {
     x: vec3.create(0.9, 0.25, 0.2),
@@ -312,12 +348,44 @@ function buildAxisGeometry(
     return builder.build()
 }
 
+/**
+ * Thin double-visible slab spanning two axes near the gizmo origin — the
+ * translate tool's two-axis (plane) drag handle. Rendered as a closed box so
+ * back-face culling never hides it from either side.
+ */
+function buildPlaneGeometry(plane: TGizmoPlane): GizmoGeometry {
+    const [a, b] = PLANE_AXES[plane]
+    const A = AXES[a]
+    const B = AXES[b]
+    const normalAxis: TGizmoAxis =
+        a !== 'x' && b !== 'x' ? 'x' : a !== 'y' && b !== 'y' ? 'y' : 'z'
+    const N = AXES[normalAxis]
+    const half = PLANE_SIZE / 2
+    const center = vec3.add(
+        scaled(A, PLANE_INNER + half),
+        scaled(B, PLANE_INNER + half),
+        vec3.create()
+    )
+    const builder = new GizmoBuilder()
+    builder.box(
+        center,
+        scaled(A, half),
+        scaled(B, half),
+        scaled(N, PLANE_THICKNESS)
+    )
+    return builder.build()
+}
+
 // ---------- drag math helpers ----------
 
 const scratchRay: IScreenRay = {
     origin: vec3.create(),
     direction: vec3.create(),
 }
+const scratchPlaneA = vec3.create()
+const scratchPlaneB = vec3.create()
+const scratchPlaneCorner = vec3.create()
+const scratchRingPoint = vec3.create()
 
 function rayPlane(
     ray: IScreenRay,
@@ -366,9 +434,11 @@ function axisRotation(axis: Vec3, angle: number, out: Mat4): Mat4 {
 }
 
 interface DragState {
-    axis: TGizmoAxis
-    /** unit axis in WORLD space at drag start */
+    handle: TGizmoHandle
+    /** unit axis in WORLD space at drag start (plane drags: the plane normal) */
     axisWorld: Vec3
+    /** plane drags only: the two spanning axes in world space */
+    planeAxesWorld?: [Vec3, Vec3]
     pivot: Vec3
     fromMatrix: number[]
     startHit: Vec3
@@ -377,6 +447,14 @@ interface DragState {
     /** scale only: per-column scales + rotation basis of fromMatrix */
     decomposed?: { scales: Vec3; basis: [Vec3, Vec3, Vec3] }
     gizmoLength: number
+    /**
+     * the parent's world frame captured at drag start — world-space drag
+     * results are converted through it because the live matrix being written
+     * is LOCAL (a world delta written straight into it would come out
+     * parent-rotated/scaled on screen)
+     */
+    parentWorld: Mat4
+    parentInverse: Mat4
 }
 
 export class TransformGizmo {
@@ -386,12 +464,13 @@ export class TransformGizmo {
     #canvas: HTMLCanvasElement
 
     #root?: IGameObject
-    #axisNodes = new Map<TGizmoAxis, IGameObject>()
+    #axisNodes = new Map<TGizmoHandle, IGameObject>()
     #built = new Set<TTransformTool>()
     #materials?: Record<TGizmoAxis, IMaterial>
     #textures: GPUTexture[] = []
 
     #tool: TTransformTool = 'translate'
+    #space: TGizmoSpace = 'world'
     #nodeId: string | null = null
     #gizmoScale = 1
     #pivot = vec3.create()
@@ -419,6 +498,19 @@ export class TransformGizmo {
         return this.#tool
     }
 
+    get space(): TGizmoSpace {
+        return this.#space
+    }
+
+    /**
+     * World vs local handle orientation. No rebuild needed — the plane/axis
+     * geometry is unit-space and `sync()` orients everything through the
+     * composed basis matrix.
+     */
+    setSpace(space: TGizmoSpace) {
+        this.#space = space
+    }
+
     get dragging(): boolean {
         return this.#drag !== null
     }
@@ -428,18 +520,35 @@ export class TransformGizmo {
             return
         }
         this.#tool = tool
-        this.#axisNodes.clear()
-        this.#built.delete(tool)
+        this.#drag = null
+        // destroy the previous tool's handle meshes — merely dropping the map
+        // references would leave them in the tree as ghosts (re-rendered as
+        // soon as show() restores the root matrix)
+        this.#destroyHandles()
         if (this.#nodeId) {
-            this.#ensureBuilt()
+            this.#ensureRoot()
             this.#attach()
+            this.#ensureBuilt()
         }
+    }
+
+    #destroyHandles() {
+        for (const go of this.#axisNodes.values()) {
+            this.#scene.destroyGameObject(go)
+        }
+        this.#axisNodes.clear()
+        this.#built.clear()
     }
 
     show(nodeId: string) {
         this.#nodeId = nodeId
-        this.#ensureBuilt()
+        // the root must be IN the tree before handles are added to it —
+        // addObject resolves the parent's tree position, and an unattached
+        // root would strand the handles as top-level ghosts that hide()'s
+        // root zero-scale cannot reach
+        this.#ensureRoot()
         this.#attach()
+        this.#ensureBuilt()
         // hide() may have zeroed the root matrix — restore the identity
         if (this.#root) {
             mat4.identity(this.#root.transform.matrix as Mat4)
@@ -485,9 +594,11 @@ export class TransformGizmo {
         )
         this.#gizmoScale = distance * GIZMO_SCREEN_FACTOR
 
-        // basis: node world rotation for the scale tool (handles along the
-        // node's own axes), world axes otherwise
-        const useNodeRotation = this.#tool === 'scale'
+        // basis: the node's own world basis for the scale tool (handles
+        // always follow the node's axes there) and in LOCAL space; world
+        // axes otherwise
+        const useNodeRotation =
+            this.#tool === 'scale' || this.#space === 'local'
         const s = this.#gizmoScale
         for (let col = 0; col < 3; col++) {
             const source = useNodeRotation ? this.#mB : null
@@ -519,7 +630,7 @@ export class TransformGizmo {
 
     // ---------- handle picking (screen space) ----------
 
-    pickHandle(clientX: number, clientY: number): TGizmoAxis | null {
+    pickHandle(clientX: number, clientY: number): TGizmoHandle | null {
         if (!this.#nodeId) {
             return null
         }
@@ -530,6 +641,22 @@ export class TransformGizmo {
         const originScreen = this.#project(projection, this.#pivot)
         if (!originScreen) {
             return null
+        }
+        // rotate draws RINGS around each axis — pick against the projected
+        // ring circles, not the (invisible, perpendicular) pivot→tip segment
+        if (this.#tool === 'rotate') {
+            return this.#pickRing(projection, clientX, clientY)
+        }
+        // translate plane quads sit between the axis shafts near the pivot —
+        // test them first so the small quad area is not stolen by the shafts
+        if (this.#tool === 'translate') {
+            for (const plane of AXIS_PLANES) {
+                if (
+                    this.#pointInPlaneQuad(projection, plane, clientX, clientY)
+                ) {
+                    return plane
+                }
+            }
         }
         let best: TGizmoAxis | null = null
         let bestDistance = HANDLE_HIT_PX
@@ -561,6 +688,111 @@ export class TransformGizmo {
         return best
     }
 
+    /** screen-space point-in-quad test for a translate plane handle */
+    #pointInPlaneQuad(
+        projection: Mat4,
+        plane: TGizmoPlane,
+        clientX: number,
+        clientY: number
+    ): boolean {
+        const [a, b] = PLANE_AXES[plane]
+        const A = this.#axisWorld(a, scratchPlaneA)
+        const B = this.#axisWorld(b, scratchPlaneB)
+        const s = this.#gizmoScale
+        const corners: Array<[number, number]> = []
+        for (const [u, v] of [
+            [PLANE_INNER, PLANE_INNER],
+            [PLANE_INNER + PLANE_SIZE, PLANE_INNER],
+            [PLANE_INNER + PLANE_SIZE, PLANE_INNER + PLANE_SIZE],
+            [PLANE_INNER, PLANE_INNER + PLANE_SIZE],
+        ] as Array<[number, number]>) {
+            const world = vec3.set(
+                this.#pivot[0]! + s * (A[0]! * u + B[0]! * v),
+                this.#pivot[1]! + s * (A[1]! * u + B[1]! * v),
+                this.#pivot[2]! + s * (A[2]! * u + B[2]! * v),
+                scratchPlaneCorner
+            )
+            const screen = this.#project(projection, world)
+            if (!screen) {
+                return false
+            }
+            corners.push(screen)
+        }
+        // convex quad: the point is inside when it stays on the same side of
+        // every directed edge
+        let sign = 0
+        for (let i = 0; i < 4; i++) {
+            const p = corners[i]!
+            const q = corners[(i + 1) % 4]!
+            const cross =
+                (q[0] - p[0]) * (clientY - p[1]) -
+                (q[1] - p[1]) * (clientX - p[0])
+            if (cross === 0) {
+                continue
+            }
+            const current = Math.sign(cross)
+            if (sign === 0) {
+                sign = current
+            } else if (current !== sign) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /** screen-space pick against the projected rotate rings */
+    #pickRing(
+        projection: Mat4,
+        clientX: number,
+        clientY: number
+    ): TGizmoAxis | null {
+        const radius = this.#gizmoScale * RING_RADIUS
+        let best: TGizmoAxis | null = null
+        let bestDistance = HANDLE_HIT_PX
+        for (const axis of ['x', 'y', 'z'] as TGizmoAxis[]) {
+            const n = this.#axisWorld(axis, this.#vA)
+            const helper =
+                Math.abs(n[1]!) < 0.9
+                    ? vec3.create(0, 1, 0)
+                    : vec3.create(1, 0, 0)
+            const u = vec3.normalize(vec3.cross(helper, n, vec3.create()))
+            const v = vec3.cross(n, u, vec3.create())
+            let previous: [number, number] | null = null
+            for (let i = 0; i <= RING_SEGMENTS; i++) {
+                const theta = (i / RING_SEGMENTS) * Math.PI * 2
+                vec3.addScaled(
+                    this.#pivot,
+                    u,
+                    Math.cos(theta) * radius,
+                    scratchRingPoint
+                )
+                vec3.addScaled(
+                    scratchRingPoint,
+                    v,
+                    Math.sin(theta) * radius,
+                    scratchRingPoint
+                )
+                const screen = this.#project(projection, scratchRingPoint)
+                if (screen && previous) {
+                    const distance = segmentDistance(
+                        clientX,
+                        clientY,
+                        previous[0],
+                        previous[1],
+                        screen[0],
+                        screen[1]
+                    )
+                    if (distance < bestDistance) {
+                        bestDistance = distance
+                        best = axis
+                    }
+                }
+                previous = screen
+            }
+        }
+        return best
+    }
+
     /** screen position of an axis handle's tip (headless-test surface) */
     handleScreenPosition(axis: TGizmoAxis): [number, number] | null {
         if (!this.#nodeId) {
@@ -580,9 +812,9 @@ export class TransformGizmo {
         return this.#project(projection, tip)
     }
 
-    /** world-space direction of an axis handle (node basis for scale) */
+    /** world-space direction of an axis handle (node basis for scale/local) */
     #axisWorld(axis: TGizmoAxis, out: Vec3): Vec3 {
-        if (this.#tool !== 'scale') {
+        if (this.#tool !== 'scale' && this.#space === 'world') {
             return vec3.copy(AXES[axis], out)
         }
         const node = this.#node()
@@ -640,7 +872,7 @@ export class TransformGizmo {
 
     // ---------- dragging ----------
 
-    beginDrag(axis: TGizmoAxis, clientX: number, clientY: number): boolean {
+    beginDrag(handle: TGizmoHandle, clientX: number, clientY: number): boolean {
         const node = this.#node()
         if (!node) {
             return false
@@ -655,14 +887,39 @@ export class TransformGizmo {
         if (!ray) {
             return false
         }
-        const axisWorld = this.#axisWorld(axis, vec3.create())
+
+        // the live matrix being written is LOCAL — capture the parent frame
+        // so world-space drag results can be converted into it (identity for
+        // root-level nodes)
+        const parentWorld = mat4.identity() as Mat4
+        this.#scene.objectManager.resolveParentWorldMatrix(node, parentWorld)
+        const parentInverse = mat4.inverse(parentWorld) as Mat4
+
+        let axisWorld: Vec3
+        let planeAxesWorld: [Vec3, Vec3] | undefined
+        if (isPlane(handle)) {
+            const [a, b] = PLANE_AXES[handle]
+            const A = this.#axisWorld(a, vec3.create())
+            const B = this.#axisWorld(b, vec3.create())
+            planeAxesWorld = [A, B]
+            const normal = vec3.cross(A, B, vec3.create())
+            if (vec3.len(normal) < 1e-6) {
+                return false
+            }
+            axisWorld = vec3.normalize(normal, normal)
+        } else {
+            axisWorld = this.#axisWorld(handle, vec3.create())
+        }
+
         const fromMatrix = Array.from(node.transform.matrix)
         const pivot = vec3.clone(this.#pivot)
         const startHit = vec3.create()
 
         let planeNormal: Vec3
         let startVector: Vec3 | undefined
-        if (this.#tool === 'rotate') {
+        if (this.#tool === 'rotate' || planeAxesWorld) {
+            // rotate: the drag plane is perpendicular to the rotation axis;
+            // plane handles: drag exactly within the plane they span
             planeNormal = axisWorld
         } else {
             // plane containing the axis, most facing the camera
@@ -688,8 +945,9 @@ export class TransformGizmo {
         }
 
         this.#drag = {
-            axis,
+            handle,
             axisWorld,
+            planeAxesWorld,
             pivot,
             fromMatrix,
             startHit: vec3.clone(startHit),
@@ -697,6 +955,8 @@ export class TransformGizmo {
             decomposed:
                 this.#tool === 'scale' ? decomposeBasis(fromMatrix) : undefined,
             gizmoLength: this.#gizmoScale * HANDLE_LENGTH,
+            parentWorld,
+            parentInverse,
         }
         return true
     }
@@ -719,7 +979,7 @@ export class TransformGizmo {
             return false
         }
         const planeNormal =
-            this.#tool === 'rotate'
+            this.#tool === 'rotate' || drag.planeAxesWorld
                 ? drag.axisWorld
                 : (() => {
                       const cross = vec3.cross(
@@ -745,14 +1005,36 @@ export class TransformGizmo {
 
         const out = node.transform.matrix
         if (this.#tool === 'translate') {
-            const delta = vec3.dot(
-                vec3.sub(hit, drag.startHit, vec3.create()),
-                drag.axisWorld
-            )
+            const moved = vec3.sub(hit, drag.startHit, vec3.create())
+            // the drag delta lives in WORLD space (that is what the handles
+            // show); assemble the intended world displacement, then convert
+            // it into the PARENT frame — the matrix being written is local,
+            // so a raw world delta would come out parent-rotated/scaled
+            // (reversed under a 180° parent). Full inverse, so the on-screen
+            // motion matches the cursor under non-uniform parent scale too.
+            const worldDelta = vec3.create()
+            if (drag.planeAxesWorld) {
+                const [A, B] = drag.planeAxesWorld
+                vec3.addScaled(worldDelta, A, vec3.dot(moved, A), worldDelta)
+                vec3.addScaled(worldDelta, B, vec3.dot(moved, B), worldDelta)
+            } else {
+                vec3.scale(
+                    drag.axisWorld,
+                    vec3.dot(moved, drag.axisWorld),
+                    worldDelta
+                )
+            }
+            const p = drag.parentInverse
+            const dx = worldDelta[0]!
+            const dy = worldDelta[1]!
+            const dz = worldDelta[2]!
             mat4.copy(new Float32Array(drag.fromMatrix), out)
-            out[12] = drag.fromMatrix[12]! + drag.axisWorld[0]! * delta
-            out[13] = drag.fromMatrix[13]! + drag.axisWorld[1]! * delta
-            out[14] = drag.fromMatrix[14]! + drag.axisWorld[2]! * delta
+            out[12] =
+                drag.fromMatrix[12]! + p[0]! * dx + p[4]! * dy + p[8]! * dz
+            out[13] =
+                drag.fromMatrix[13]! + p[1]! * dx + p[5]! * dy + p[9]! * dz
+            out[14] =
+                drag.fromMatrix[14]! + p[2]! * dx + p[6]! * dy + p[10]! * dz
         } else if (this.#tool === 'scale') {
             const decomposed = drag.decomposed!
             const delta =
@@ -761,7 +1043,8 @@ export class TransformGizmo {
                     drag.axisWorld
                 ) / drag.gizmoLength
             const factor = Math.max(0.01, 1 + delta)
-            const axisIndex = drag.axis === 'x' ? 0 : drag.axis === 'y' ? 1 : 2
+            const axis = drag.handle as TGizmoAxis
+            const axisIndex = axis === 'x' ? 0 : axis === 'y' ? 1 : 2
             for (let col = 0; col < 3; col++) {
                 const scale =
                     col === axisIndex
@@ -790,27 +1073,30 @@ export class TransformGizmo {
                 ),
                 vec3.dot(start, vector)
             )
-            // matrix = T(pivot) · R(axis, angle) · T(−pivot) · from
+            // world-space rotation about the pivot: M = T(pivot)·R·T(−pivot).
+            // Conjugate it into the parent frame because `out` is the LOCAL
+            // matrix: out = P⁻¹·M·P·from — the world result is then exactly
+            // the dragged rotation, under any parent rotation/scale (a
+            // non-uniformly scaled parent legitimately leaves shear in the
+            // local matrix: that shear IS the exact world-space outcome).
             const rotation = axisRotation(
                 drag.axisWorld,
                 angle,
                 mat4.identity() as Mat4
             )
             const from = new Float32Array(drag.fromMatrix) as Mat4
-            const translate = mat4.translation(drag.pivot)
-            const untranslate = mat4.translation(
-                vec3.scale(drag.pivot, -1, vec3.create())
-            )
-            mat4.multiply(
-                translate,
+            const worldOp = mat4.multiply(
+                mat4.translation(drag.pivot),
                 mat4.multiply(
                     rotation,
-                    mat4.multiply(untranslate, from, this.#mB),
-                    this.#mB
-                ),
-                this.#mB
+                    mat4.translation(vec3.scale(drag.pivot, -1, vec3.create()))
+                )
             )
-            mat4.copy(this.#mB, out)
+            const localOp = mat4.multiply(
+                drag.parentInverse,
+                mat4.multiply(worldOp, drag.parentWorld)
+            )
+            mat4.copy(mat4.multiply(localOp, from), out)
         }
         return true
     }
@@ -835,30 +1121,41 @@ export class TransformGizmo {
 
     // ---------- construction ----------
 
+    #ensureRoot() {
+        if (this.#root) {
+            return
+        }
+        const root = new GameObject()
+        root.name = 'editor gizmo'
+        new Transform(root)
+        this.#root = root
+    }
+
     #ensureBuilt() {
         if (this.#built.has(this.#tool) && this.#root) {
             return
         }
-        if (!this.#root) {
-            const root = new GameObject()
-            root.name = 'editor gizmo'
-            new Transform(root)
-            this.#root = root
-        }
+        this.#ensureRoot()
         this.#materials ??= {
             x: this.#createMaterial(AXIS_COLORS.x),
             y: this.#createMaterial(AXIS_COLORS.y),
             z: this.#createMaterial(AXIS_COLORS.z),
         }
-        for (const axis of ['x', 'y', 'z'] as TGizmoAxis[]) {
-            const geometry = buildAxisGeometry(this.#tool, axis)
+        const handles: TGizmoHandle[] =
+            this.#tool === 'translate'
+                ? ['x', 'y', 'z', ...AXIS_PLANES]
+                : ['x', 'y', 'z']
+        for (const handle of handles) {
+            const geometry = isPlane(handle)
+                ? buildPlaneGeometry(handle)
+                : buildAxisGeometry(this.#tool, handle)
             const go = new GameObject()
-            go.name = `editor gizmo ${this.#tool} ${axis}`
+            go.name = `editor gizmo ${this.#tool} ${handle}`
             new Transform(go)
             new Mesh(
                 go,
                 this.#register(
-                    `${axis}-positions`,
+                    `${handle}-positions`,
                     geometry.positions,
                     12,
                     'float32x3',
@@ -867,7 +1164,7 @@ export class TransformGizmo {
                     GPUBufferUsage.VERTEX
                 ),
                 this.#register(
-                    `${axis}-indices`,
+                    `${handle}-indices`,
                     geometry.indices,
                     2,
                     'uint16',
@@ -876,7 +1173,7 @@ export class TransformGizmo {
                     GPUBufferUsage.INDEX
                 ),
                 this.#register(
-                    `${axis}-normals`,
+                    `${handle}-normals`,
                     geometry.normals,
                     12,
                     'float32x3',
@@ -885,7 +1182,7 @@ export class TransformGizmo {
                     GPUBufferUsage.VERTEX
                 ),
                 this.#register(
-                    `${axis}-uvs`,
+                    `${handle}-uvs`,
                     geometry.uvs,
                     8,
                     'float32x2',
@@ -894,7 +1191,7 @@ export class TransformGizmo {
                     GPUBufferUsage.VERTEX
                 ),
                 this.#register(
-                    `${axis}-tangents`,
+                    `${handle}-tangents`,
                     geometry.tangents,
                     12,
                     'float32x3',
@@ -902,10 +1199,12 @@ export class TransformGizmo {
                     geometry.vertexCount,
                     GPUBufferUsage.VERTEX
                 ),
-                this.#materials[axis]
+                this.#materials[
+                    isPlane(handle) ? PLANE_MATERIAL_AXIS[handle] : handle
+                ]
             ).castShadow = false
             this.#scene.objectManager.addObject(go, this.#root)
-            this.#axisNodes.set(axis, go)
+            this.#axisNodes.set(handle, go)
         }
         this.#built.add(this.#tool)
     }

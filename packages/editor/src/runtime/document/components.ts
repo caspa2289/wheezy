@@ -10,11 +10,13 @@ import {
     PointLight,
     RigidBody,
     SpotLight,
+    ScriptComponent,
     WheezyGLBLoader,
 } from '@wheezy/engine'
 import { vec3, type Vec3 } from 'wgpu-matrix'
 import { CharacterController } from '../gameplay/CharacterController'
 import { createPrimitiveMesh } from '../primitives'
+import { scriptPropertyDefaults } from '../scripting/ScriptLibrary'
 import { type DocumentBindings } from './bindings'
 import {
     type IAnimatorComponentJson,
@@ -27,6 +29,7 @@ import {
     type ICameraComponentJson,
     type IModelComponentJson,
     type IRigidBodyComponentJson,
+    type IScriptComponentJson,
     type TColliderShapeJson,
     type TComponentJson,
     type TVec3Json,
@@ -36,7 +39,7 @@ import {
  * The component descriptor logic: `applyComponent` instantiates one document
  * component onto a live node, `serializeComponents` reads a live node back
  * into document JSON (canonical order: model, camera, rigidBody, colliders,
- * lights, animator, characterController — documents stay diff-stable).
+ * lights, animator, characterController, scripts — documents stay diff-stable).
  *
  * Components whose authored state is not fully recoverable from the live
  * object (animator playback config, controller options) round-trip through
@@ -256,6 +259,29 @@ export async function applyComponent(
             }
             return
         }
+        case 'script': {
+            const asset = bindings.assets.get(json.asset)
+            if (!asset || asset.kind !== 'script') {
+                throw new Error(
+                    `wheezy editor: script component references unknown script asset '${json.asset}'`
+                )
+            }
+            const definition = await bindings.scriptLibrary.load(
+                json.asset,
+                asset,
+                context.assetBase
+            )
+            new ScriptComponent(node, scene.scripts, definition, {
+                asset: json.asset,
+                enabled: json.enabled ?? true,
+                properties: {
+                    ...scriptPropertyDefaults(definition),
+                    ...(json.properties ?? {}),
+                },
+                resolveNode: (nodeId) => bindings.gameObjectByNodeId(nodeId),
+            })
+            return
+        }
         case 'characterController': {
             const options: ICharacterControllerOptions = {
                 offset: json.offset,
@@ -390,6 +416,14 @@ export function serializeComponents(
     const controller = bindings.settingOf(gameObject.id, 'characterController')
     if (controller) {
         out.push(controller as ICharacterControllerComponentJson)
+    }
+    for (const script of gameObject.getComponents(EntityTypes.script)) {
+        out.push({
+            type: 'script',
+            asset: script.asset ?? '',
+            enabled: script.enabled,
+            properties: structuredClone(script.properties),
+        } satisfies IScriptComponentJson)
     }
 
     return out

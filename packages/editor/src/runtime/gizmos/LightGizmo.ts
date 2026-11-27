@@ -196,7 +196,7 @@ function createGizmoCone() {
  * visibility is up to the registering side — `registerDefaultGizmos` gates
  * on the profiler HUD's checkbox (`Profiler.enabled &&
  * Profiler.gizmosEnabled`, dev-only like the HUD itself), the editor gates
- * on its own toolbar toggles.
+ * on its own View-menu toggles.
  *
  * Parts are created once per light (lazily) and then attached to / detached
  * from the scene tree on toggle — the Meshes and their GPU buffers in

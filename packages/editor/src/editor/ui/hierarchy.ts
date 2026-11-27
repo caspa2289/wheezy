@@ -1,14 +1,7 @@
 import { type IGameObject, type IScene } from '@wheezy/engine'
 import { type DocumentBindings } from '../../runtime'
-
-/**
- * Hierarchy panel: the document node tree (DFS order matching the
- * serializer). Click selects, double-click renames inline, rows are HTML5
- * drag sources/targets for reparenting (dropping on the panel background
- * reparents to the scene root), ✕ deletes, and "+ Create" opens the node
- * creation menu (empties, primitives, lights, camera, physics ground,
- * models from the asset registry).
- */
+import { ASSET_DRAG_MIME, readAssetDrag, type IAssetDragData } from './assets'
+import { showContextMenu } from './menu'
 
 export interface IHierarchyHandlers {
     selected: () => string | null
@@ -16,6 +9,8 @@ export interface IHierarchyHandlers {
     rename: (nodeId: string, name: string) => void
     remove: (nodeId: string) => void
     reparent: (nodeId: string, newParentId: string | null) => void
+    savePrefab: (nodeId: string) => void
+    dropAsset: (asset: IAssetDragData, targetNodeId: string | null) => void
     create: (kind: string, assetId?: string) => void
     modelAssets: () => Array<{ id: string; path: string }>
 }
@@ -37,6 +32,8 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 const DRAG_MIME = 'text/wheezy-node'
 
+export const SCENE_SELECTION = '__scene__'
+
 export class HierarchyPanel {
     #container: HTMLElement
     #handlers: IHierarchyHandlers
@@ -44,26 +41,48 @@ export class HierarchyPanel {
     #bindings?: DocumentBindings
     #rows = new Map<string, HTMLElement>()
     #openMenu?: HTMLElement
+    #menuAnchor?: HTMLElement
     #dragNodeId: string | null = null
+    #collapsedNodes = new Set<string>()
 
     constructor(container: HTMLElement, handlers: IHierarchyHandlers) {
         this.#container = container
         this.#handlers = handlers
-        // dropping on the panel background reparents to the scene root
-        container.addEventListener('dragover', (evt) => {
-            if (this.#dragNodeId) {
-                evt.preventDefault()
+        container.addEventListener('dragover', (event) => {
+            if (
+                this.#dragNodeId ||
+                event.dataTransfer?.types.includes(ASSET_DRAG_MIME)
+            ) {
+                event.preventDefault()
             }
         })
-        container.addEventListener('drop', (evt) => {
-            evt.preventDefault()
+        container.addEventListener('drop', (event) => {
+            const asset = readAssetDrag(event.dataTransfer)
+            if (asset) {
+                event.preventDefault()
+                this.#handlers.dropAsset(asset, null)
+                return
+            }
+            event.preventDefault()
             const dragged = this.#dragNodeId
             this.#dragNodeId = null
-            if (dragged && evt.target === container) {
+            if (dragged && event.target === container) {
                 handlers.reparent(dragged, null)
             }
         })
-        document.addEventListener('pointerdown', () => this.#closeMenu())
+        document.addEventListener('pointerdown', (event) => {
+            if (!this.#openMenu) {
+                return
+            }
+            const target = event.target as Node
+            if (
+                this.#openMenu.contains(target) ||
+                this.#menuAnchor?.contains(target)
+            ) {
+                return
+            }
+            this.#closeMenu()
+        })
     }
 
     refresh(scene: IScene, bindings: DocumentBindings) {
@@ -83,9 +102,9 @@ export class HierarchyPanel {
     #buildHeader(): HTMLElement {
         const header = el('div', undefined, 'ed-hierarchy-header')
         const create = el('button', '+ Create', 'ed-btn')
-        create.title = 'create a node'
-        create.addEventListener('click', (evt) => {
-            evt.stopPropagation()
+        create.title = 'Create a node'
+        create.addEventListener('click', (event) => {
+            event.stopPropagation()
             this.#toggleCreateMenu(create)
         })
         header.append(create)
@@ -97,11 +116,12 @@ export class HierarchyPanel {
             this.#closeMenu()
             return
         }
+        this.#menuAnchor = anchor
         const menu = el('div', undefined, 'ed-menu')
         const item = (label: string, kind: string, assetId?: string) => {
             const button = el('button', label)
-            button.addEventListener('click', (evt) => {
-                evt.stopPropagation()
+            button.addEventListener('click', (event) => {
+                event.stopPropagation()
                 this.#closeMenu()
                 this.#handlers.create(kind, assetId)
             })
@@ -126,7 +146,6 @@ export class HierarchyPanel {
                 item(`Model: ${asset.id}`, 'model', asset.id)
             }
         }
-        // position under the anchor
         const rect = anchor.getBoundingClientRect()
         menu.style.position = 'fixed'
         menu.style.left = `${rect.left}px`
@@ -138,6 +157,7 @@ export class HierarchyPanel {
     #closeMenu() {
         this.#openMenu?.remove()
         this.#openMenu = undefined
+        this.#menuAnchor = undefined
     }
 
     #buildTree(): HTMLElement {
@@ -145,16 +165,23 @@ export class HierarchyPanel {
         this.#rows.clear()
         const scene = this.#scene
         const bindings = this.#bindings
-        if (!scene || !bindings) {
+        const rootPath = scene
+            ? scene.objectManager.getObjectPath(scene.root)
+            : undefined
+        const rootContent =
+            scene && rootPath
+                ? scene.objectManager.sceneTree.getNodeContentAt(rootPath)
+                : null
+        const hasChildren = Boolean(rootContent?.children?.size)
+        const sceneRow = this.#buildSceneRow(hasChildren)
+        tree.append(sceneRow)
+        this.#rows.set(SCENE_SELECTION, sceneRow)
+        if (!scene || !bindings || !rootContent?.children?.size) {
             tree.append(el('div', '(empty scene)', 'ed-dim'))
             return tree
         }
-        const rootPath = scene.objectManager.getObjectPath(scene.root)
-        const rootContent = rootPath
-            ? scene.objectManager.sceneTree.getNodeContentAt(rootPath)
-            : null
-        if (!rootContent?.children || rootContent.children.size === 0) {
-            tree.append(el('div', '(empty scene)', 'ed-dim'))
+        if (this.#collapsedNodes.has(SCENE_SELECTION)) {
+            return tree
         }
         const walk = (
             content: {
@@ -169,65 +196,190 @@ export class HierarchyPanel {
                     return
                 }
                 const nodeId = bindings.nodeId(gameObject)
-                const row = this.#buildRow(nodeId, gameObject.name, depth)
+                const children = [
+                    ...(childContent.children?.values() ?? []),
+                ] as Array<{
+                    gameObject: IGameObject
+                }>
+                const hasChildren = children.some((child) =>
+                    bindings.isTracked(child.gameObject.id)
+                )
+                const row = this.#buildRow(
+                    nodeId,
+                    gameObject,
+                    depth,
+                    hasChildren
+                )
                 tree.append(row)
                 this.#rows.set(nodeId, row)
-                walk(childContent, depth + 1)
+                if (!this.#collapsedNodes.has(nodeId)) {
+                    walk(childContent, depth + 1)
+                }
             })
         }
-        walk(rootContent!, 0)
+        walk(rootContent, 1)
         return tree
     }
 
-    #buildRow(nodeId: string, name: string, depth: number): HTMLElement {
-        const row = el('div', undefined, 'ed-row')
-        row.style.paddingLeft = `${6 + depth * 12}px`
-        row.dataset['nodeId'] = nodeId
-        row.draggable = true
-
-        const label = el('span', name, 'ed-row-name')
-        row.append(label)
-
-        const remove = el('button', '✕', 'ed-icon-btn')
-        remove.title = 'delete node'
-        remove.addEventListener('click', (evt) => {
-            evt.stopPropagation()
-            this.#handlers.remove(nodeId)
-        })
-        row.append(remove)
-
-        row.addEventListener('click', () => this.#handlers.select(nodeId))
-        row.addEventListener('dblclick', (evt) => {
-            evt.stopPropagation()
-            this.#beginRename(row, label, nodeId, name)
-        })
-
-        row.addEventListener('dragstart', (evt) => {
-            this.#dragNodeId = nodeId
-            evt.dataTransfer?.setData(DRAG_MIME, nodeId)
-            if (evt.dataTransfer) {
-                evt.dataTransfer.effectAllowed = 'move'
+    #disclosure(id: string, hasChildren: boolean): HTMLElement {
+        if (!hasChildren) {
+            return el('span', undefined, 'ed-tree-toggle ed-tree-spacer')
+        }
+        const collapsed = this.#collapsedNodes.has(id)
+        const toggle = el('button', collapsed ? '▸' : '▾', 'ed-tree-toggle')
+        toggle.type = 'button'
+        toggle.title = collapsed ? 'Expand' : 'Collapse'
+        toggle.setAttribute('aria-label', toggle.title)
+        toggle.setAttribute('aria-expanded', String(!collapsed))
+        toggle.addEventListener('click', (event) => {
+            event.stopPropagation()
+            if (collapsed) {
+                this.#collapsedNodes.delete(id)
+            } else {
+                this.#collapsedNodes.add(id)
             }
+            this.refresh(this.#scene!, this.#bindings!)
         })
-        row.addEventListener('dragend', () => {
-            this.#dragNodeId = null
-        })
-        row.addEventListener('dragover', (evt) => {
-            if (this.#dragNodeId && this.#dragNodeId !== nodeId) {
-                evt.preventDefault()
-                evt.stopPropagation()
+        return toggle
+    }
+
+    #buildSceneRow(hasChildren: boolean): HTMLElement {
+        const row = el('div', undefined, 'ed-row')
+        row.style.paddingLeft = '6px'
+        row.dataset['nodeId'] = SCENE_SELECTION
+        row.append(
+            this.#disclosure(SCENE_SELECTION, hasChildren),
+            el('span', 'Scene', 'ed-row-name')
+        )
+        row.addEventListener('click', () =>
+            this.#handlers.select(SCENE_SELECTION)
+        )
+        row.addEventListener('dragover', (event) => {
+            if (
+                this.#dragNodeId ||
+                event.dataTransfer?.types.includes(ASSET_DRAG_MIME)
+            ) {
+                event.preventDefault()
+                event.stopPropagation()
                 row.classList.add('ed-dragover')
             }
         })
         row.addEventListener('dragleave', () => {
             row.classList.remove('ed-dragover')
         })
-        row.addEventListener('drop', (evt) => {
-            evt.preventDefault()
-            evt.stopPropagation()
+        row.addEventListener('drop', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
             row.classList.remove('ed-dragover')
+            const asset = readAssetDrag(event.dataTransfer)
+            if (asset) {
+                this.#handlers.dropAsset(asset, null)
+                return
+            }
             const dragged =
-                this.#dragNodeId || evt.dataTransfer?.getData(DRAG_MIME)
+                this.#dragNodeId || event.dataTransfer?.getData(DRAG_MIME)
+            this.#dragNodeId = null
+            if (dragged && dragged !== SCENE_SELECTION) {
+                this.#handlers.reparent(dragged, null)
+            }
+        })
+        return row
+    }
+
+    #buildRow(
+        nodeId: string,
+        gameObject: IGameObject,
+        depth: number,
+        hasChildren: boolean
+    ): HTMLElement {
+        const name = gameObject.name
+        const row = el('div', undefined, 'ed-row')
+        row.style.paddingLeft = `${6 + depth * 12}px`
+        row.dataset['nodeId'] = nodeId
+        row.draggable = true
+
+        const label = el('span', name, 'ed-row-name')
+        row.append(this.#disclosure(nodeId, hasChildren), label)
+
+        const remove = el('button', '✕', 'ed-icon-btn')
+        remove.title = 'Delete node'
+        remove.addEventListener('click', (event) => {
+            event.stopPropagation()
+            this.#handlers.remove(nodeId)
+        })
+        row.append(remove)
+
+        row.addEventListener('click', () => this.#handlers.select(nodeId))
+        row.addEventListener('dblclick', (event) => {
+            event.stopPropagation()
+            this.#beginRename(label, nodeId, name)
+        })
+        row.addEventListener('contextmenu', (event) => {
+            event.preventDefault()
+            this.#handlers.select(nodeId)
+            showContextMenu(
+                [
+                    {
+                        label: 'Rename',
+                        action: () => this.#beginRename(label, nodeId, name),
+                    },
+                    {
+                        label: 'Unparent',
+                        disabled: !this.#hasDocumentParent(gameObject),
+                        action: () => this.#handlers.reparent(nodeId, null),
+                    },
+                    {
+                        label: 'Save as prefab',
+                        action: () => this.#handlers.savePrefab(nodeId),
+                    },
+                    'separator',
+                    {
+                        label: 'Delete',
+                        danger: true,
+                        action: () => this.#handlers.remove(nodeId),
+                    },
+                ],
+                event.clientX,
+                event.clientY
+            )
+        })
+
+        row.addEventListener('dragstart', (event) => {
+            this.#dragNodeId = nodeId
+            event.dataTransfer?.setData(DRAG_MIME, nodeId)
+            if (event.dataTransfer) {
+                event.dataTransfer.effectAllowed = 'move'
+            }
+        })
+        row.addEventListener('dragend', () => {
+            this.#dragNodeId = null
+        })
+        row.addEventListener('dragover', (event) => {
+            const assetDrag =
+                event.dataTransfer?.types.includes(ASSET_DRAG_MIME)
+            if (
+                (this.#dragNodeId && this.#dragNodeId !== nodeId) ||
+                assetDrag
+            ) {
+                event.preventDefault()
+                event.stopPropagation()
+                row.classList.add('ed-dragover')
+            }
+        })
+        row.addEventListener('dragleave', () => {
+            row.classList.remove('ed-dragover')
+        })
+        row.addEventListener('drop', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            row.classList.remove('ed-dragover')
+            const asset = readAssetDrag(event.dataTransfer)
+            if (asset) {
+                this.#handlers.dropAsset(asset, nodeId)
+                return
+            }
+            const dragged =
+                this.#dragNodeId || event.dataTransfer?.getData(DRAG_MIME)
             this.#dragNodeId = null
             if (dragged && dragged !== nodeId) {
                 this.#handlers.reparent(dragged, nodeId)
@@ -236,12 +388,27 @@ export class HierarchyPanel {
         return row
     }
 
-    #beginRename(
-        row: HTMLElement,
-        label: HTMLElement,
-        nodeId: string,
-        currentName: string
-    ) {
+    #hasDocumentParent(gameObject: IGameObject): boolean {
+        const scene = this.#scene
+        const bindings = this.#bindings
+        if (!scene || !bindings) {
+            return false
+        }
+        const path = scene.objectManager.getObjectPath(gameObject)
+        if (!path || path.length < 2) {
+            return false
+        }
+        const parent = scene.objectManager.sceneTree.getNodeContentAt(
+            path.slice(0, -1)
+        )
+        return Boolean(
+            parent &&
+            parent.gameObject !== scene.root &&
+            bindings.isTracked(parent.gameObject.id)
+        )
+    }
+
+    #beginRename(label: HTMLElement, nodeId: string, currentName: string) {
         const input = document.createElement('input')
         input.type = 'text'
         input.value = currentName
@@ -249,7 +416,12 @@ export class HierarchyPanel {
         label.replaceWith(input)
         input.focus()
         input.select()
+        let finished = false
         const commit = () => {
+            if (finished) {
+                return
+            }
+            finished = true
             const next = input.value.trim()
             if (next && next !== currentName) {
                 this.#handlers.rename(nodeId, next)
@@ -257,15 +429,15 @@ export class HierarchyPanel {
                 this.refresh(this.#scene!, this.#bindings!)
             }
         }
-        input.addEventListener('keydown', (evt) => {
-            evt.stopPropagation()
-            if (evt.key === 'Enter') {
+        input.addEventListener('keydown', (event) => {
+            event.stopPropagation()
+            if (event.key === 'Enter') {
                 commit()
-            } else if (evt.key === 'Escape') {
+            } else if (event.key === 'Escape') {
+                finished = true
                 this.refresh(this.#scene!, this.#bindings!)
             }
         })
         input.addEventListener('blur', commit)
-        void row
     }
 }

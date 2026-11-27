@@ -1,10 +1,21 @@
 {
-    "format": "wheezy-scene/1",
-    "meta": { "name": "default", "editorVersion": "0.1.0" },
-    "assets": { "shrek": { "kind": "glb", "path": "assets/Shrek.glb" } },
+    "format": "wheezy-scene/2",
+    "meta": {
+        "name": "default",
+        "editorVersion": "0.1.0"
+    },
+    "assets": {
+        "shrek": {
+            "kind": "glb",
+            "path": "assets/Shrek.glb"
+        }
+    },
     "environment": {
         "skybox": null,
-        "ambient": { "color": [1, 1, 1], "intensity": 0.35 },
+        "ambient": {
+            "color": [1, 1, 1],
+            "intensity": 0.35
+        },
         "exposure": 1,
         "antiAliasing": "fxaa"
     },
@@ -19,28 +30,12 @@
             "components": [
                 {
                     "type": "directionalLight",
-                    "color": [1, 0.96, 0.88],
+                    "color": [1, 0.9599999785423279, 0.8799999952316284],
                     "intensity": 1.5,
-                    "direction": [-0.357771, -0.894427, -0.268328]
-                }
-            ]
-        },
-        {
-            "id": "d-fill",
-            "name": "Fill",
-            "parent": null,
-            "transform": {
-                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -3, 2, 3, 1]
-            },
-            "components": [
-                {
-                    "type": "pointLight",
-                    "color": [0.5, 0.7, 1],
-                    "intensity": 1.5,
-                    "position": [0, 0, 0],
-                    "attenuationConstant": 1,
-                    "attenuationLinear": 0.05,
-                    "attenuationExponential": 0.01
+                    "direction": [
+                        -0.3577710688114166, -0.8944271206855774,
+                        -0.2683280408382416
+                    ]
                 }
             ]
         },
@@ -52,50 +47,21 @@
                 "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.5, 0, 1]
             },
             "components": [
-                { "type": "rigidBody", "bodyType": "static" },
                 {
-                    "type": "collider",
-                    "shape": { "type": "box", "halfExtents": [20, 0.5, 20] },
-                    "offset": [0, 0, 0],
-                    "layers": { "membership": 2, "filter": 65535 }
-                }
-            ]
-        },
-        {
-            "id": "d-shrek",
-            "name": "Shrek",
-            "parent": null,
-            "transform": {
-                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
-            },
-            "components": [
-                { "type": "model", "asset": "shrek" },
-                {
-                    "type": "animator",
-                    "defaultClip": "m_Shrek_int_footTap2",
-                    "loop": true,
-                    "speed": 1
-                }
-            ]
-        },
-        {
-            "id": "d-crate",
-            "name": "Crate",
-            "parent": null,
-            "transform": {
-                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3.5, 2, 1.5, 1]
-            },
-            "components": [
-                { "type": "rigidBody", "bodyType": "dynamic" },
+                    "type": "rigidBody",
+                    "bodyType": "static"
+                },
                 {
                     "type": "collider",
                     "shape": {
                         "type": "box",
-                        "halfExtents": [0.35, 0.35, 0.35]
+                        "halfExtents": [20, 0.5, 20]
                     },
                     "offset": [0, 0, 0],
-                    "layers": { "membership": 1, "filter": 65535 },
-                    "density": 500
+                    "layers": {
+                        "membership": 2,
+                        "filter": 65535
+                    }
                 }
             ]
         },
@@ -105,17 +71,79 @@
             "parent": null,
             "transform": {
                 "matrix": [
-                    1, 0, 0, 0, 0, 0.948683, -0.316228, 0, 0, 0.316228,
-                    0.948683, 0, 0, 3, 9, 1
+                    1, 0, 0, 0, 0, 0.9486830234527588, -0.3162280023097992, 0,
+                    0, 0.3162280023097992, 0.9486830234527588, 0, 0, 3, 9, 1
                 ]
             },
             "components": [
                 {
                     "type": "camera",
                     "active": true,
-                    "fov": 60,
+                    "fov": 59.99999999999999,
                     "zNear": 0.1,
                     "zFar": 500
+                }
+            ]
+        },
+        {
+            "id": "d-crate",
+            "name": "Crate",
+            "parent": null,
+            "transform": {
+                "matrix": [
+                    -4.536409378051758, 0, -5.555499577419008e-16, 0, 0, 1, 0,
+                    0, 5.868138379459386e-16, 0, -4.791698455810547, 0,
+                    0.17186641693115234, 0.49862587451934814, 1.5, 1
+                ]
+            },
+            "components": [
+                {
+                    "type": "primitive",
+                    "kind": "cube"
+                },
+                {
+                    "type": "rigidBody",
+                    "bodyType": "dynamic"
+                },
+                {
+                    "type": "collider",
+                    "shape": {
+                        "type": "box",
+                        "halfExtents": [0.5, 0.5, 0.5]
+                    },
+                    "offset": [0, 0, 0],
+                    "layers": {
+                        "membership": 1,
+                        "filter": 65535
+                    },
+                    "density": 500
+                }
+            ]
+        },
+        {
+            "id": "d-shrek",
+            "name": "Shrek",
+            "parent": null,
+            "transform": {
+                "matrix": [
+                    -0.9999419450759888, 1.2114500792669459e-16,
+                    0.010775916278362274, 0, 1.2245756488780393e-16, 1,
+                    1.2114502116158439e-16, 0, -0.010775916278362274,
+                    1.2245757812269373e-16, -0.9999419450759888, 0,
+                    0.003695861902087927, 1.024925708770752, 1.187340259552002,
+                    1
+                ]
+            },
+            "components": [
+                {
+                    "type": "model",
+                    "asset": "shrek"
+                },
+                {
+                    "type": "animator",
+                    "defaultClip": "m_Shrek_int_footTap2",
+                    "loop": true,
+                    "speed": 1
                 }
             ]
         }

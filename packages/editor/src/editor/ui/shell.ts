@@ -1,33 +1,46 @@
 import { type TEditorMode } from '../EditorApp'
-import { type TTransformTool } from '../gizmos/TransformGizmo'
-
-/**
- * The editor DOM shell (hand-rolled, zero dependencies — the Profiler HUD /
- * AnimationDebugger convention): toolbar (mode buttons, transform tools,
- * gizmo toggles, undo/redo, save/export) plus the status strip. The
- * hierarchy/assets/inspector panels live in their own modules and attach to
- * the containers in `index.html`.
- */
+import { type TGizmoSpace, type TTransformTool } from '../gizmos/TransformGizmo'
+import { icon, type EditorIcon } from './icons'
 
 export interface EditorUi {
     setMode: (mode: TEditorMode) => void
     setStatus: (text: string) => void
     setSelection: (label: string | null) => void
     setUndoState: (canUndo: boolean, canRedo: boolean) => void
-    setGizmoToggles: (lights: boolean, colliders: boolean) => void
+    setGizmoToggles: (
+        lights: boolean,
+        colliders: boolean,
+        cameras: boolean
+    ) => void
     setTool: (tool: TTransformTool) => void
+    setGizmoSpace: (space: TGizmoSpace) => void
 }
 
 export interface EditorUiHandlers {
     onMode: (mode: TEditorMode) => void
     onSave: () => void
     onExport: () => void
+    onImportModel: () => void
+    onImportScript: () => void
+    onNewScript: () => void
     onUndo: () => void
     onRedo: () => void
     onTool: (tool: TTransformTool) => void
     onToggleLightGizmos: () => void
     onToggleColliderGizmos: () => void
+    onToggleCameraGizmos: () => void
+    onToggleGizmoSpace: () => void
 }
+
+interface IDropdownItem {
+    label: string
+    action: () => void
+    checked?: () => boolean
+    keepOpen?: boolean
+}
+
+type DropdownEntry = IDropdownItem | 'separator'
+type PanelName = 'hierarchy' | 'assets' | 'inspector'
 
 function el<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -55,11 +68,13 @@ function mustGet(id: string): HTMLElement {
 function button(
     label: string,
     title: string,
-    disabled: boolean,
+    disabled = false,
     onClick?: () => void
 ): HTMLButtonElement {
     const btn = el('button', label, 'ed-btn')
+    btn.type = 'button'
     btn.title = title
+    btn.setAttribute('aria-label', title)
     btn.disabled = disabled
     if (onClick) {
         btn.addEventListener('click', onClick)
@@ -67,97 +82,207 @@ function button(
     return btn
 }
 
+function iconButton(
+    name: EditorIcon,
+    title: string,
+    onClick: () => void,
+    disabled = false
+): HTMLButtonElement {
+    const btn = button('', title, disabled, onClick)
+    btn.classList.add('ed-tool-btn')
+    btn.append(icon(name))
+    return btn
+}
+
 export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
     const toolbar = mustGet('editor-toolbar')
-    const inspector = mustGet('editor-inspector-body')
+    const tools = mustGet('editor-tools')
+    const inspectorBody = mustGet('editor-inspector-body')
     const status = mustGet('editor-status')
-
-    toolbar.append(el('span', 'wheezy editor', 'ed-brand'))
-
-    const modeButtons = new Map<TEditorMode, HTMLButtonElement>()
-    const editButton = button('EDIT', 'edit mode', false, () =>
-        handlers.onMode('edit')
-    )
-    editButton.dataset['active'] = 'true'
-    modeButtons.set('edit', editButton)
-    // PLAY boots a runtime scene from the serialized document; STOP disposes
-    // it and returns to the untouched edit scene
-    const playButton = button(
-        'PLAY',
-        'play mode — run the scene as a game',
-        false,
-        () => handlers.onMode('play')
-    )
-    modeButtons.set('play', playButton)
-    const stopButton = button('STOP', 'stop play mode', true, () =>
-        handlers.onMode('edit')
-    )
-    toolbar.append(editButton, playButton, stopButton)
-
-    toolbar.append(el('div', undefined, 'ed-sep'))
-    const toolButtons = new Map<TTransformTool, HTMLButtonElement>()
-    const toolButton = (
-        label: string,
-        title: string,
-        toolKind: TTransformTool
-    ): HTMLButtonElement => {
-        const btn = button(label, title, false, () => handlers.onTool(toolKind))
-        toolButtons.set(toolKind, btn)
-        return btn
+    const left = mustGet('editor-left')
+    const inspector = mustGet('editor-inspector')
+    const sections: Record<PanelName, HTMLElement> = {
+        hierarchy: mustGet('editor-hierarchy-section'),
+        assets: mustGet('editor-assets-section'),
+        inspector,
     }
-    toolbar.append(
-        toolButton('W', 'move tool (W)', 'translate'),
-        toolButton('E', 'rotate tool (E)', 'rotate'),
-        toolButton('R', 'scale tool (R)', 'scale')
+    const panelState: Record<PanelName, boolean> = {
+        hierarchy: true,
+        assets: true,
+        inspector: true,
+    }
+    const gizmoState = { lights: true, colliders: false, cameras: true }
+    let activeMenu: HTMLElement | undefined
+    let activeAnchor: HTMLElement | undefined
+
+    const closeMenu = () => {
+        activeMenu?.remove()
+        activeMenu = undefined
+        activeAnchor = undefined
+    }
+
+    const openDropdown = (anchor: HTMLElement, entries: DropdownEntry[]) => {
+        closeMenu()
+        const menu = el('div', undefined, 'ed-menu')
+        const updates: Array<() => void> = []
+        for (const entry of entries) {
+            if (entry === 'separator') {
+                menu.append(el('hr'))
+                continue
+            }
+            const row = el('button')
+            row.type = 'button'
+            const update = () => {
+                row.textContent = `${entry.checked?.() ? '✓' : '\u00a0'} ${entry.label}`
+            }
+            update()
+            updates.push(update)
+            row.addEventListener('click', (event) => {
+                event.stopPropagation()
+                entry.action()
+                if (entry.keepOpen) {
+                    updates.forEach((refresh) => refresh())
+                } else {
+                    closeMenu()
+                }
+            })
+            menu.append(row)
+        }
+        const rect = anchor.getBoundingClientRect()
+        menu.style.position = 'fixed'
+        menu.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - 190))}px`
+        menu.style.top = `${rect.bottom + 2}px`
+        document.body.append(menu)
+        activeMenu = menu
+        activeAnchor = anchor
+    }
+
+    document.addEventListener('pointerdown', (event) => {
+        if (!activeMenu) {
+            return
+        }
+        const target = event.target as Node
+        if (activeMenu.contains(target) || activeAnchor?.contains(target)) {
+            return
+        }
+        closeMenu()
+    })
+    window.addEventListener('resize', closeMenu)
+
+    const applyPanelState = () => {
+        for (const name of Object.keys(sections) as PanelName[]) {
+            sections[name].hidden = !panelState[name]
+        }
+        left.hidden = !panelState.hierarchy && !panelState.assets
+    }
+    const togglePanel = (name: PanelName) => {
+        panelState[name] = !panelState[name]
+        applyPanelState()
+    }
+
+    const fileButton = button('File', 'File menu')
+    fileButton.prepend(icon('file'))
+    fileButton.addEventListener('click', () => {
+        if (activeAnchor === fileButton) {
+            closeMenu()
+            return
+        }
+        openDropdown(fileButton, [
+            { label: 'Save', action: handlers.onSave },
+            { label: 'Export project', action: handlers.onExport },
+            'separator',
+            { label: 'Import model…', action: handlers.onImportModel },
+            { label: 'Import TS script…', action: handlers.onImportScript },
+            { label: 'New script…', action: handlers.onNewScript },
+        ])
+    })
+
+    const viewButton = button('View', 'View and visibility settings')
+    viewButton.prepend(icon('view'))
+    viewButton.addEventListener('click', () => {
+        if (activeAnchor === viewButton) {
+            closeMenu()
+            return
+        }
+        const panelItem = (label: string, name: PanelName): IDropdownItem => ({
+            label,
+            checked: () => panelState[name],
+            action: () => togglePanel(name),
+            keepOpen: true,
+        })
+        openDropdown(viewButton, [
+            panelItem('Hierarchy', 'hierarchy'),
+            panelItem('Assets', 'assets'),
+            panelItem('Inspector', 'inspector'),
+            'separator',
+            {
+                label: 'Light gizmos',
+                checked: () => gizmoState.lights,
+                action: handlers.onToggleLightGizmos,
+                keepOpen: true,
+            },
+            {
+                label: 'Collider gizmos',
+                checked: () => gizmoState.colliders,
+                action: handlers.onToggleColliderGizmos,
+                keepOpen: true,
+            },
+            {
+                label: 'Camera gizmos',
+                checked: () => gizmoState.cameras,
+                action: handlers.onToggleCameraGizmos,
+                keepOpen: true,
+            },
+        ])
+    })
+
+    const playButton = button(
+        'Play',
+        'Play the scene — Esc returns to the editor'
     )
+    playButton.id = 'editor-play'
+    playButton.prepend(icon('play'))
+    playButton.addEventListener('click', () => handlers.onMode('play'))
+    toolbar.append(
+        fileButton,
+        viewButton,
+        el('span', 'wheezy editor', 'ed-brand'),
+        playButton
+    )
+
+    const toolButtons = new Map<TTransformTool, HTMLButtonElement>()
+    const addTool = (name: EditorIcon, title: string, tool: TTransformTool) => {
+        const btn = iconButton(name, title, () => handlers.onTool(tool))
+        toolButtons.set(tool, btn)
+        tools.append(btn)
+    }
+    addTool('translate', 'Move tool (W)', 'translate')
+    addTool('rotate', 'Rotate tool (E)', 'rotate')
+    addTool('scale', 'Scale tool (R)', 'scale')
     toolButtons.get('translate')!.dataset['active'] = 'true'
 
-    toolbar.append(el('div', undefined, 'ed-sep'))
-    const lightGizmoButton = button('☀ gizmos', 'toggle light gizmos', false)
-    lightGizmoButton.dataset['active'] = 'true'
-    lightGizmoButton.addEventListener('click', () =>
-        handlers.onToggleLightGizmos()
+    let gizmoSpace: TGizmoSpace = 'world'
+    const spaceButton = iconButton('axes', 'Axes: world', () =>
+        handlers.onToggleGizmoSpace()
     )
-    const colliderGizmoButton = button(
-        '▣ gizmos',
-        'toggle collider gizmos',
-        false
-    )
-    colliderGizmoButton.dataset['active'] = 'true'
-    colliderGizmoButton.addEventListener('click', () =>
-        handlers.onToggleColliderGizmos()
-    )
-    toolbar.append(lightGizmoButton, colliderGizmoButton)
+    tools.append(spaceButton, el('div', undefined, 'ed-sep'))
 
-    toolbar.append(el('div', undefined, 'ed-sep'))
-    const undoButton = button('↩ Undo', 'undo (Ctrl+Z)', true, () =>
-        handlers.onUndo()
+    const undoButton = iconButton(
+        'undo',
+        'Undo (Ctrl+Z)',
+        () => handlers.onUndo(),
+        true
     )
-    const redoButton = button('↪ Redo', 'redo (Ctrl+Y)', true, () =>
-        handlers.onRedo()
+    const redoButton = iconButton(
+        'redo',
+        'Redo (Ctrl+Y)',
+        () => handlers.onRedo(),
+        true
     )
-    toolbar.append(undoButton, redoButton)
+    tools.append(undoButton, redoButton)
 
-    toolbar.append(el('div', undefined, 'ed-sep'))
-    const saveButton = button(
-        'Save',
-        'save the scene document (Ctrl+S)',
-        false,
-        () => handlers.onSave()
-    )
-    // Export compiles the document into a standalone webapp under
-    // packages/exports/<name>/ via the dev server's /__export route
-    const exportButton = button(
-        'Export',
-        'compile the scene into a standalone webapp',
-        false,
-        () => handlers.onExport()
-    )
-    toolbar.append(saveButton, exportButton)
+    inspectorBody.append(el('div', '(nothing selected)', 'ed-dim'))
 
-    inspector.append(el('div', '(nothing selected)', 'ed-dim'))
-
-    // editing is locked while a play session runs
     let playing = false
     let undoState: [boolean, boolean] = [false, false]
     const applyUndoState = () => {
@@ -168,36 +293,42 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
     return {
         setMode(mode) {
             playing = mode === 'play'
-            for (const [key, btn] of modeButtons) {
-                btn.dataset['active'] = String(key === mode)
-            }
+            document.body.classList.toggle('ed-playing', playing)
+            fileButton.disabled = playing
+            viewButton.disabled = playing
             playButton.disabled = playing
-            stopButton.disabled = !playing
-            saveButton.disabled = playing
-            exportButton.disabled = playing
             applyUndoState()
         },
         setStatus(text) {
             status.textContent = text
         },
         setSelection(label) {
-            if (label === null) {
-                return
+            if (label !== null) {
+                status.textContent = label
             }
-            status.textContent = label
         },
         setUndoState(canUndo, canRedo) {
             undoState = [canUndo, canRedo]
             applyUndoState()
         },
-        setGizmoToggles(lights, colliders) {
-            lightGizmoButton.dataset['active'] = String(lights)
-            colliderGizmoButton.dataset['active'] = String(colliders)
+        setGizmoToggles(lights, colliders, cameras) {
+            gizmoState.lights = lights
+            gizmoState.colliders = colliders
+            gizmoState.cameras = cameras
+            viewButton.dataset['active'] = String(
+                lights || colliders || cameras
+            )
         },
         setTool(activeTool) {
-            for (const [toolKind, btn] of toolButtons) {
-                btn.dataset['active'] = String(toolKind === activeTool)
+            for (const [tool, btn] of toolButtons) {
+                btn.dataset['active'] = String(tool === activeTool)
             }
+        },
+        setGizmoSpace(space) {
+            gizmoSpace = space
+            spaceButton.title = `Axes: ${gizmoSpace}`
+            spaceButton.setAttribute('aria-label', spaceButton.title)
+            spaceButton.dataset['active'] = String(space === 'local')
         },
     }
 }

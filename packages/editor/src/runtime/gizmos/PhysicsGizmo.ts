@@ -1,4 +1,4 @@
-import { vec3, vec4 } from 'wgpu-matrix'
+import { vec3, vec4, type Vec3 } from 'wgpu-matrix'
 import {
     GameObject,
     type GLTFAccessor,
@@ -8,17 +8,19 @@ import {
     type IMaterialTexture,
     type IScene,
     Mesh,
+    PhysicsLayer,
     renderer,
     Transform,
 } from '@wheezy/engine'
+import { buildWireframe } from './wireframe'
 
 // marker look: shaded like any mesh (dim green albedo) plus a fraction of
 // the color as emission so gizmos stay visible in unlit corners — the
 // LightGizmo recipe
 const GIZMO_COLOR = [0.15, 0.75, 0.3] as const
 const GIZMO_EMISSION = 0.35
-const REVOLUTION_SEGMENTS = 14
-const CAP_RINGS = 4
+const CIRCLE_SEGMENTS = 32
+const ARC_SEGMENTS = 8
 /** stand-in marker for shapes without a gizmo mesh (convex hull, trimesh) */
 const FALLBACK_MARKER_RADIUS = 0.06
 
@@ -33,20 +35,16 @@ interface MeshAccessors {
 interface GizmoPart {
     marker: IGameObject
     attached: boolean
-}
-
-/** one 2D profile point of a surface of revolution: (y, radius) + (radial, axial) normal */
-interface ProfilePoint {
-    y: number
-    r: number
-    nx: number
-    ny: number
+    /** collider.shapeVersion the marker geometry was built from */
+    version: number
 }
 
 /**
  * Debug markers for colliders: one emissive green mesh per Collider, shaped
  * to its exact dimensions (box/sphere/capsule/cylinder; convex hulls and
- * trimeshes get a small marker sphere at their offset). Markers are children
+ * trimeshes get a small marker sphere at their offset). Colliders on the
+ * GIZMO pick layer are skipped (invisible editor pick helpers — the light /
+ * camera gizmos already render there). Markers are children
  * of the collider's body GameObject at the collider's local offset, so they
  * ride along with simulated motion for free. The scene's `gizmoSyncers`
  * hooks drive `sync` every frame before the traversal; visibility is up to
@@ -62,9 +60,21 @@ export class PhysicsGizmo {
 
     public static sync(scene: IScene, enabled: boolean) {
         for (const collider of scene.physics.colliders) {
-            const parts = this.#parts.get(collider)
+            // gizmo-anchored pick proxies are invisible pick helpers — the
+            // light gizmo marker already renders at their position
+            if (collider.layers.membership & PhysicsLayer.GIZMO) {
+                continue
+            }
+            let parts = this.#parts.get(collider)
 
             if (enabled) {
+                // the shape dimensions changed live (Collider.reshape) —
+                // rebuild the marker from the new geometry
+                if (parts && parts.version !== collider.shapeVersion) {
+                    scene.destroyGameObject(parts.marker)
+                    this.#parts.delete(collider)
+                    parts = undefined
+                }
                 const part = parts ?? this.#create(scene, collider)
                 if (!part.attached) {
                     scene.objectManager.addObject(part.marker, collider.parent)
@@ -101,7 +111,11 @@ export class PhysicsGizmo {
             material
         ).castShadow = false
 
-        const part: GizmoPart = { marker, attached: false }
+        const part: GizmoPart = {
+            marker,
+            attached: false,
+            version: collider.shapeVersion,
+        }
         this.#parts.set(collider, part)
         return part
     }
@@ -156,243 +170,201 @@ interface GeneratedMesh {
     vertexCount: number
 }
 
-/** exact-dimension marker mesh for a collider's shape */
+/** exact-dimension WIREFRAME marker mesh for a collider's shape */
 export function buildGizmoGeometry(collider: ICollider): GeneratedMesh {
     const { shape } = collider
+    const segments: Segment[] = []
+    let extent: number
     switch (shape.type) {
-        case 'box':
-            return createBoxMesh(
-                shape.halfExtents[0]!,
-                shape.halfExtents[1]!,
-                shape.halfExtents[2]!
-            )
+        case 'box': {
+            const hx = shape.halfExtents[0]!
+            const hy = shape.halfExtents[1]!
+            const hz = shape.halfExtents[2]!
+            extent = Math.max(hx, hy, hz) * 2
+            boxSegments(segments, hx, hy, hz)
+            break
+        }
         case 'sphere':
-            return createRevolutionMesh(sphereProfile(shape.radius))
+            extent = shape.radius * 2
+            greatCircleSegments(segments, shape.radius)
+            break
         case 'capsule':
-            return createRevolutionMesh(
-                capsuleProfile(shape.halfHeight, shape.radius)
-            )
+            extent = (shape.halfHeight + shape.radius) * 2
+            capsuleSegments(segments, shape.halfHeight, shape.radius)
+            break
         case 'cylinder':
-            return createRevolutionMesh(
-                cylinderProfile(shape.halfHeight, shape.radius)
-            )
+            extent = Math.max(shape.halfHeight, shape.radius) * 2
+            cylinderSegments(segments, shape.halfHeight, shape.radius)
+            break
         // hull/trimesh visualization would need hull extraction / raw triangle
-        // data — a position marker keeps them visible without that machinery
+        // data — a small octahedron marker keeps them visible without it
         default:
-            return createRevolutionMesh(
-                sphereProfile(FALLBACK_MARKER_RADIUS, 6)
-            )
+            extent = FALLBACK_MARKER_RADIUS * 2
+            octahedronSegments(segments, FALLBACK_MARKER_RADIUS)
+            break
     }
+    const thickness = Math.min(Math.max(extent * 0.012, 0.004), 0.05)
+    return buildWireframe(segments, thickness)
 }
 
-function sphereProfile(radius: number, rings = CAP_RINGS * 2): ProfilePoint[] {
-    const profile: ProfilePoint[] = []
-    for (let i = 0; i <= rings; i++) {
-        const phi = (i / rings) * Math.PI
-        profile.push({
-            y: radius * Math.cos(phi),
-            r: radius * Math.sin(phi),
-            nx: Math.sin(phi),
-            ny: Math.cos(phi),
-        })
-    }
-    return profile
+interface Segment {
+    from: Vec3
+    to: Vec3
 }
 
-function capsuleProfile(halfHeight: number, radius: number): ProfilePoint[] {
-    const profile: ProfilePoint[] = []
-    // top cap: phi 0 → π/2, ending on the side at y = +halfHeight
-    for (let i = 0; i <= CAP_RINGS; i++) {
-        const phi = (i / CAP_RINGS) * (Math.PI / 2)
-        profile.push({
-            y: halfHeight + radius * Math.cos(phi),
-            r: radius * Math.sin(phi),
-            nx: Math.sin(phi),
-            ny: Math.cos(phi),
-        })
-    }
-    // bottom cap: phi π/2 → π, starting on the side at y = −halfHeight; the
-    // strip between the two cap ends is the (radially-normaled) cylinder side
-    for (let i = 1; i <= CAP_RINGS; i++) {
-        const phi = Math.PI / 2 + (i / CAP_RINGS) * (Math.PI / 2)
-        profile.push({
-            y: -halfHeight + radius * Math.cos(phi),
-            r: radius * Math.sin(phi),
-            nx: Math.sin(phi),
-            ny: Math.cos(phi),
-        })
-    }
-    return profile
-}
-
-function cylinderProfile(halfHeight: number, radius: number): ProfilePoint[] {
-    // flat caps + sharp rims via duplicated profile points with distinct normals
-    return [
-        { y: halfHeight, r: 0, nx: 0, ny: 1 },
-        { y: halfHeight, r: radius, nx: 0, ny: 1 },
-        { y: halfHeight, r: radius, nx: 1, ny: 0 },
-        { y: -halfHeight, r: radius, nx: 1, ny: 0 },
-        { y: -halfHeight, r: radius, nx: 0, ny: -1 },
-        { y: -halfHeight, r: 0, nx: 0, ny: -1 },
-    ]
-}
-
-/**
- * Surface of revolution around Y from a 2D profile, matching the geometry
- * pipeline's hardcoded vertex layout (float32x3 position/normal/tangent,
- * float32x2 uv, uint16 indices), CCW winding seen from outside.
- */
-function createRevolutionMesh(
-    profile: ProfilePoint[],
-    segments = REVOLUTION_SEGMENTS
-): GeneratedMesh {
-    const positions: number[] = []
-    const normals: number[] = []
-    const tangents: number[] = []
-    const uvs: number[] = []
-    const indices: number[] = []
-    const rings = profile.length - 1
-
-    for (let ring = 0; ring <= rings; ring++) {
-        const point = profile[ring]!
-        for (let segment = 0; segment <= segments; segment++) {
-            const theta = (segment / segments) * Math.PI * 2
-            const cos = Math.cos(theta)
-            const sin = Math.sin(theta)
-            positions.push(point.r * cos, point.y, point.r * sin)
-            normals.push(point.nx * cos, point.ny, point.nx * sin)
-            tangents.push(-sin, 0, cos)
-            uvs.push(segment / segments, ring / rings)
-        }
-    }
-    for (let ring = 0; ring < rings; ring++) {
-        for (let segment = 0; segment < segments; segment++) {
-            const a = ring * (segments + 1) + segment
-            const b = a + segments + 1
-            indices.push(a, a + 1, b, a + 1, b + 1, b)
-        }
-    }
-
-    return finalizeMesh(
-        positions,
-        normals,
-        tangents,
-        uvs,
-        indices,
-        (rings + 1) * (segments + 1)
-    )
-}
-
-/** axis-aligned box, one quad per face (24 vertices), CCW from outside */
-function createBoxMesh(hx: number, hy: number, hz: number): GeneratedMesh {
-    const faces: Array<{
-        normal: number[]
-        tangent: number[]
-        corners: number[][]
-    }> = [
-        {
-            normal: [0, 0, 1],
-            tangent: [1, 0, 0],
-            corners: [
-                [-hx, -hy, hz],
-                [hx, -hy, hz],
-                [hx, hy, hz],
-                [-hx, hy, hz],
-            ],
-        },
-        {
-            normal: [0, 0, -1],
-            tangent: [-1, 0, 0],
-            corners: [
-                [hx, -hy, -hz],
-                [-hx, -hy, -hz],
-                [-hx, hy, -hz],
-                [hx, hy, -hz],
-            ],
-        },
-        {
-            normal: [1, 0, 0],
-            tangent: [0, 0, -1],
-            corners: [
-                [hx, -hy, hz],
-                [hx, -hy, -hz],
-                [hx, hy, -hz],
-                [hx, hy, hz],
-            ],
-        },
-        {
-            normal: [-1, 0, 0],
-            tangent: [0, 0, 1],
-            corners: [
-                [-hx, -hy, -hz],
-                [-hx, -hy, hz],
-                [-hx, hy, hz],
-                [-hx, hy, -hz],
-            ],
-        },
-        {
-            normal: [0, 1, 0],
-            tangent: [1, 0, 0],
-            corners: [
-                [-hx, hy, hz],
-                [hx, hy, hz],
-                [hx, hy, -hz],
-                [-hx, hy, -hz],
-            ],
-        },
-        {
-            normal: [0, -1, 0],
-            tangent: [1, 0, 0],
-            corners: [
-                [-hx, -hy, -hz],
-                [hx, -hy, -hz],
-                [hx, -hy, hz],
-                [-hx, -hy, hz],
-            ],
-        },
-    ]
-
-    const positions: number[] = []
-    const normals: number[] = []
-    const tangents: number[] = []
-    const uvs: number[] = []
-    const indices: number[] = []
-    const quadUvs = [
-        [0, 0],
-        [1, 0],
-        [1, 1],
-        [0, 1],
-    ]
-
-    faces.forEach((face, faceIndex) => {
-        face.corners.forEach((corner, cornerIndex) => {
-            positions.push(corner[0]!, corner[1]!, corner[2]!)
-            normals.push(face.normal[0]!, face.normal[1]!, face.normal[2]!)
-            tangents.push(face.tangent[0]!, face.tangent[1]!, face.tangent[2]!)
-            uvs.push(quadUvs[cornerIndex]![0]!, quadUvs[cornerIndex]![1]!)
-        })
-        const base = faceIndex * 4
-        indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+function seg(
+    segments: Segment[],
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number
+) {
+    segments.push({
+        from: vec3.create(ax, ay, az),
+        to: vec3.create(bx, by, bz),
     })
-
-    return finalizeMesh(positions, normals, tangents, uvs, indices, 24)
 }
 
-function finalizeMesh(
-    positions: number[],
-    normals: number[],
-    tangents: number[],
-    uvs: number[],
-    indices: number[],
-    vertexCount: number
-): GeneratedMesh {
-    return {
-        positions: new Float32Array(positions),
-        normals: new Float32Array(normals),
-        tangents: new Float32Array(tangents),
-        uvs: new Float32Array(uvs),
-        indices: new Uint16Array(indices),
-        vertexCount,
+function boxSegments(segments: Segment[], hx: number, hy: number, hz: number) {
+    const corners: Array<[number, number, number]> = [
+        [-hx, -hy, -hz],
+        [hx, -hy, -hz],
+        [hx, -hy, hz],
+        [-hx, -hy, hz],
+        [-hx, hy, -hz],
+        [hx, hy, -hz],
+        [hx, hy, hz],
+        [-hx, hy, hz],
+    ]
+    const edges: Array<[number, number]> = [
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 0],
+        [4, 5],
+        [5, 6],
+        [6, 7],
+        [7, 4],
+        [0, 4],
+        [1, 5],
+        [2, 6],
+        [3, 7],
+    ]
+    for (const [a, b] of edges) {
+        const from = corners[a]!
+        const to = corners[b]!
+        seg(segments, from[0]!, from[1]!, from[2]!, to[0]!, to[1]!, to[2]!)
+    }
+}
+
+/** circle of `radius` around `center` in the given principal plane */
+function circleSegments(
+    segments: Segment[],
+    center: Vec3,
+    radius: number,
+    plane: 'xz' | 'xy' | 'yz'
+) {
+    const point = (theta: number): Vec3 => {
+        const c = radius * Math.cos(theta)
+        const s = radius * Math.sin(theta)
+        return plane === 'xz'
+            ? vec3.create(center[0]! + c, center[1]!, center[2]! + s)
+            : plane === 'xy'
+              ? vec3.create(center[0]! + c, center[1]! + s, center[2]!)
+              : vec3.create(center[0]!, center[1]! + c, center[2]! + s)
+    }
+    for (let i = 0; i < CIRCLE_SEGMENTS; i++) {
+        segments.push({
+            from: point((i / CIRCLE_SEGMENTS) * Math.PI * 2),
+            to: point(((i + 1) / CIRCLE_SEGMENTS) * Math.PI * 2),
+        })
+    }
+}
+
+/** the three orthogonal great circles — the classic sphere gizmo look */
+function greatCircleSegments(segments: Segment[], radius: number) {
+    const center = vec3.create(0, 0, 0)
+    circleSegments(segments, center, radius, 'xz')
+    circleSegments(segments, center, radius, 'xy')
+    circleSegments(segments, center, radius, 'yz')
+}
+
+function capsuleSegments(
+    segments: Segment[],
+    halfHeight: number,
+    radius: number
+) {
+    circleSegments(segments, vec3.create(0, halfHeight, 0), radius, 'xz')
+    circleSegments(segments, vec3.create(0, -halfHeight, 0), radius, 'xz')
+    // four side lines
+    seg(segments, radius, halfHeight, 0, radius, -halfHeight, 0)
+    seg(segments, -radius, halfHeight, 0, -radius, -halfHeight, 0)
+    seg(segments, 0, halfHeight, radius, 0, -halfHeight, radius)
+    seg(segments, 0, halfHeight, -radius, 0, -halfHeight, -radius)
+    // cap arcs in the two vertical planes (quarter circles)
+    for (const sign of [1, -1]) {
+        const base = sign * halfHeight
+        for (let i = 0; i < ARC_SEGMENTS; i++) {
+            const t0 = (i / ARC_SEGMENTS) * (Math.PI / 2)
+            const t1 = ((i + 1) / ARC_SEGMENTS) * (Math.PI / 2)
+            // z = 0 plane
+            seg(
+                segments,
+                radius * Math.cos(t0),
+                base + sign * radius * Math.sin(t0),
+                0,
+                radius * Math.cos(t1),
+                base + sign * radius * Math.sin(t1),
+                0
+            )
+            // x = 0 plane
+            seg(
+                segments,
+                0,
+                base + sign * radius * Math.sin(t0),
+                radius * Math.cos(t0),
+                0,
+                base + sign * radius * Math.sin(t1),
+                radius * Math.cos(t1)
+            )
+        }
+    }
+}
+
+function cylinderSegments(
+    segments: Segment[],
+    halfHeight: number,
+    radius: number
+) {
+    circleSegments(segments, vec3.create(0, halfHeight, 0), radius, 'xz')
+    circleSegments(segments, vec3.create(0, -halfHeight, 0), radius, 'xz')
+    seg(segments, radius, halfHeight, 0, radius, -halfHeight, 0)
+    seg(segments, -radius, halfHeight, 0, -radius, -halfHeight, 0)
+    seg(segments, 0, halfHeight, radius, 0, -halfHeight, radius)
+    seg(segments, 0, halfHeight, -radius, 0, -halfHeight, -radius)
+}
+
+function octahedronSegments(segments: Segment[], radius: number) {
+    const vertices: Array<[number, number, number]> = [
+        [radius, 0, 0],
+        [-radius, 0, 0],
+        [0, radius, 0],
+        [0, -radius, 0],
+        [0, 0, radius],
+        [0, 0, -radius],
+    ]
+    for (let a = 0; a < vertices.length; a++) {
+        for (let b = a + 1; b < vertices.length; b++) {
+            // skip antipodal pairs (they would cut through the center)
+            if (a + b === 1 || a + b === 5 || (a === 2 && b === 3)) {
+                continue
+            }
+            const from = vertices[a]!
+            const to = vertices[b]!
+            seg(segments, from[0]!, from[1]!, from[2]!, to[0]!, to[1]!, to[2]!)
+        }
     }
 }
 
@@ -411,12 +383,9 @@ function registerGeometry(
         usage: GPUBufferUsageFlags
     ): GLTFAccessor => {
         const bufferId = `wheezy-collider-gizmo-${colliderId}-${attribute}`
-        if (!scene.bufferStorage.buffers.has(bufferId)) {
-            scene.bufferStorage.buffers.set(
-                bufferId,
-                data.buffer as ArrayBuffer
-            )
-        }
+        // always overwrite: a reshape rebuild reuses the same ids and must
+        // upload the NEW geometry (the mesh reads the buffer on build)
+        scene.bufferStorage.buffers.set(bufferId, data.buffer as ArrayBuffer)
         return {
             byteStride,
             count,

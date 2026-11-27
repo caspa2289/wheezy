@@ -5,6 +5,7 @@ import {
     type IModelPreloadData,
 } from '@wheezy/engine'
 import { type CharacterController } from '../gameplay/CharacterController'
+import { ScriptLibrary } from '../scripting/ScriptLibrary'
 import { type TAssetJson, type TComponentJson } from './types'
 
 /**
@@ -33,11 +34,16 @@ export class DocumentBindings {
      * entering play re-uploads to the GPU but never re-parses.
      */
     readonly glbCache: Map<string, IModelPreloadData>
+    readonly scriptLibrary: ScriptLibrary
     skyboxAssetId?: string
     documentName = 'untitled'
 
-    constructor(glbCache?: Map<string, IModelPreloadData>) {
+    constructor(
+        glbCache?: Map<string, IModelPreloadData>,
+        scriptLibrary?: ScriptLibrary
+    ) {
         this.glbCache = glbCache ?? new Map()
+        this.scriptLibrary = scriptLibrary ?? new ScriptLibrary()
     }
 
     #nodeIds = new Map<EntityID, string>()
@@ -144,6 +150,10 @@ export class DocumentBindings {
 
     setController(gameObjectId: EntityID, controller: CharacterController) {
         this.#controllers.set(gameObjectId, controller)
+    }
+
+    clearController(gameObjectId: EntityID) {
+        this.#controllers.delete(gameObjectId)
     }
 
     controllerOf(gameObjectId: EntityID): CharacterController | undefined {

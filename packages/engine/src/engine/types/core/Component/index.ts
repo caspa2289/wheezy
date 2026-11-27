@@ -4,13 +4,15 @@ import { type EntityType, type IEntity, EntityTypes } from '../Entity'
 import { type IGameObject } from '../GameObject'
 import { type IMesh } from '../Mesh'
 import { type ICollider, type IRigidBody } from '../physics'
+import { type IScriptComponent } from '../scripting'
 import { type ITransform } from '../Transform'
 
 /** property editor kinds — what a UI should render for an `IPropertySchema` */
 export type TPropertyKind =
-    'number' | 'boolean' | 'string' | 'vec3' | 'color' | 'select'
+    'number' | 'boolean' | 'string' | 'vec3' | 'color' | 'select' | 'node'
 
-export type TPropertyValue = number | boolean | string | Vec3
+export type TPropertyValue =
+    number | boolean | string | Vec3 | [number, number, number] | null
 
 /**
  * One introspectable property of a component (or camera), consumed by editor
@@ -63,6 +65,7 @@ export interface IComponentTypeMap {
     [EntityTypes.animator]: IAnimator
     [EntityTypes.rigidBody]: IRigidBody
     [EntityTypes.collider]: ICollider
+    [EntityTypes.script]: IScriptComponent
 }
 
 export type TComponentOfType<T extends EntityTypes> =

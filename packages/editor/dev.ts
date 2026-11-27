@@ -1,6 +1,18 @@
 import page from './index.html'
 import { exportApp } from './scripts/export-core'
 import type { ISceneDocument } from './src/runtime/document/types'
+import { createScript, openScriptInIde } from './scripts/script-tools'
+
+const transpiler = new Bun.Transpiler({ loader: 'ts' })
+const projectDir = import.meta.dir + '/project'
+
+const listFiles = async (directory: string) => {
+    const files: string[] = []
+    for await (const file of new Bun.Glob('**/*').scan(directory)) {
+        files.push(file.replaceAll('\\', '/'))
+    }
+    return files
+}
 
 const server = Bun.serve({
     port: 6970,
@@ -16,8 +28,36 @@ const server = Bun.serve({
             }
             return Response.json(files)
         },
+        '/__scripts': async (req) => {
+            if (req.method === 'POST') {
+                try {
+                    const { name } = (await req.json()) as { name?: string }
+                    const result = await createScript(projectDir, name ?? '')
+                    return Response.json(result, { status: 201 })
+                } catch (error) {
+                    return new Response(String(error), { status: 400 })
+                }
+            }
+            return Response.json(await listFiles(`${projectDir}/scripts`))
+        },
+        '/__open-script': async (req) => {
+            if (req.method !== 'POST') {
+                return new Response('POST only', { status: 405 })
+            }
+            try {
+                const { path } = (await req.json()) as { path?: string }
+                await openScriptInIde(projectDir, path ?? '')
+                return new Response('ok')
+            } catch (error) {
+                return new Response(String(error), { status: 400 })
+            }
+        },
+        '/__prefabs': async () =>
+            Response.json(
+                await listFiles(import.meta.dir + '/project/prefabs')
+            ),
         // compiles the POSTed scene document into a standalone webapp under
-        // packages/exports/<name>/ (the toolbar's Export button)
+        // packages/exports/<name>/ (the File menu's Export project action)
         '/__export': async (req) => {
             if (req.method !== 'POST') {
                 return new Response('POST only', { status: 405 })
@@ -26,7 +66,7 @@ const server = Bun.serve({
                 const document = (await req.json()) as ISceneDocument
                 const result = await exportApp(
                     document,
-                    import.meta.dir + '/project',
+                    projectDir,
                     import.meta.dir + '/../exports'
                 )
                 return Response.json(result)
@@ -43,23 +83,30 @@ const server = Bun.serve({
             const relative = decodeURIComponent(
                 url.pathname.slice('/project/'.length)
             )
+            if (
+                relative.length === 0 ||
+                relative.startsWith('/') ||
+                relative.split('/').includes('..')
+            ) {
+                return new Response('invalid path', { status: 400 })
+            }
             if (req.method === 'PUT') {
-                if (
-                    relative.length === 0 ||
-                    relative.startsWith('/') ||
-                    relative.split('/').includes('..')
-                ) {
-                    return new Response('invalid path', { status: 400 })
-                }
                 await Bun.write(
-                    import.meta.dir + '/project/' + relative,
+                    `${projectDir}/${relative}`,
                     await req.arrayBuffer()
                 )
                 return new Response('ok')
             }
-            return new Response(
-                Bun.file(import.meta.dir + '/project/' + relative)
-            )
+            const file = Bun.file(`${projectDir}/${relative}`)
+            if (relative.startsWith('scripts/') && relative.endsWith('.ts')) {
+                const source = transpiler.transformSync(await file.text())
+                return new Response(source, {
+                    headers: {
+                        'content-type': 'text/javascript; charset=utf-8',
+                    },
+                })
+            }
+            return new Response(file)
         },
     },
 })

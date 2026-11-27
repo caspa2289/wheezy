@@ -1,0 +1,38 @@
+{
+    "format": "wheezy-prefab/1",
+    "meta": {
+        "name": "Spinner",
+        "editorVersion": "0.1.0"
+    },
+    "root": "sample-spinner",
+    "assets": {
+        "spinner": {
+            "kind": "script",
+            "path": "scripts/Spinner.ts"
+        }
+    },
+    "nodes": [
+        {
+            "id": "sample-spinner",
+            "name": "Spinner",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1]
+            },
+            "components": [
+                {
+                    "type": "primitive",
+                    "kind": "cube"
+                },
+                {
+                    "type": "script",
+                    "asset": "spinner",
+                    "enabled": true,
+                    "properties": {
+                        "speed": 45
+                    }
+                }
+            ]
+        }
+    ]
+}

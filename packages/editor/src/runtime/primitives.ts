@@ -437,6 +437,24 @@ function ensureGeometry(scene: IScene, kind: TPrimitiveKind): MeshAccessors {
             GPUBufferUsage.INDEX
         ),
     }
+    // position bounds on the accessor: the editor's AABB paths (pick
+    // proxies, fit-relative collider sizing, selection box) read
+    // positions.min/.max and silently skip meshes that lack them
+    const min = [Infinity, Infinity, Infinity]
+    const max = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < geometry.positions.length; i += 3) {
+        for (let axis = 0; axis < 3; axis++) {
+            const value = geometry.positions[i + axis]!
+            if (value < min[axis]!) {
+                min[axis] = value
+            }
+            if (value > max[axis]!) {
+                max[axis] = value
+            }
+        }
+    }
+    accessors.positions.min = min
+    accessors.positions.max = max
     byKind.set(kind, accessors)
     return accessors
 }

@@ -8,6 +8,7 @@ import {
 import { vec3 } from 'wgpu-matrix'
 import { DocumentBindings } from '../runtime'
 import { LightGizmo, PhysicsGizmo } from '../runtime/gizmos'
+import { CameraGizmo } from './gizmos/CameraGizmo'
 import { EditorCameraRig } from './EditorCameraRig'
 import { EditorGrid } from './gizmos/EditorGrid'
 
@@ -29,9 +30,12 @@ export class EditorScene extends Scene {
     readonly grid: EditorGrid
     /** live-scene ↔ document bookkeeping (node ids, assets, settings) */
     readonly bindings = new DocumentBindings()
-    /** edit-mode gizmo toggles (toolbar-driven; independent of the Profiler) */
+    /** edit-mode gizmo toggles (View-menu driven; independent of the Profiler) */
     showLightGizmos = true
-    showColliderGizmos = true
+    // off by default: every node's pick proxy has a collider, so enabled
+    // collider gizmos blanket the scene in green boxes
+    showColliderGizmos = false
+    showCameraGizmos = true
     /** per-frame editor hook (transform-gizmo sync), set by EditorApp */
     onEditorFrame?: (dt: number) => void
 
@@ -67,6 +71,12 @@ export class EditorScene extends Scene {
         this.gizmoSyncers = [
             (scene) => LightGizmo.sync(scene, this.showLightGizmos),
             (scene) => PhysicsGizmo.sync(scene, this.showColliderGizmos),
+            (scene) =>
+                CameraGizmo.sync(
+                    scene,
+                    this.showCameraGizmos,
+                    this.documentCameras()
+                ),
         ]
         // release light gizmo parts when a light is destroyed — the markers
         // hang under scene.root, OUTSIDE the destroyed object's subtree
@@ -76,10 +86,25 @@ export class EditorScene extends Scene {
 
         this.physics.enabled = false
         this.animations.enabled = false
+        this.scripts.enabled = false
     }
 
     override onRender(dt: number) {
         this.cameraRig.update(dt)
         this.onEditorFrame?.(dt)
+    }
+
+    /** the document's camera nodes (the editor viewport camera is excluded) */
+    documentCameras(): PerspectiveCamera[] {
+        const cameras: PerspectiveCamera[] = []
+        for (const [, gameObject] of this.bindings.nodeEntries()) {
+            if (
+                gameObject instanceof PerspectiveCamera &&
+                gameObject !== this.camera
+            ) {
+                cameras.push(gameObject)
+            }
+        }
+        return cameras
     }
 }

@@ -11,6 +11,7 @@ import {
     type IScene,
     type ISceneProps,
     type ISceneUploadModelProps,
+    type IScriptSystem,
     type ISkin,
     type SceneNodeContent,
 } from '../../types'
@@ -31,6 +32,7 @@ import { type IDirectionalLight } from '../lights/DirectionalLightV2'
 import { type IPointLight, type ISpotLight } from '../lights'
 import { AnimationSystem } from '../animation'
 import { PhysicsSystem } from '../physics'
+import { ScriptSystem } from '../scripting'
 import { type IPhysicsSystem } from '../../types'
 
 export class Scene implements IScene {
@@ -52,6 +54,7 @@ export class Scene implements IScene {
     skins: ISkin[] = []
     readonly animations: IAnimationSystem = new AnimationSystem()
     readonly physics: IPhysicsSystem = new PhysicsSystem()
+    readonly scripts: IScriptSystem = new ScriptSystem(this)
     /** per-frame gizmo hooks run by the renderer — empty by default; consumers opt in (e.g. the editor runtime's registerDefaultGizmos) */
     gizmoSyncers: Array<(scene: IScene) => void> = []
     /** hooks run when a light is destroyed, releasing outside-owned per-light parts (e.g. gizmo markers) */
@@ -242,6 +245,7 @@ export class Scene implements IScene {
         this.skins.length = 0
         this.physics.dispose()
         this.animations.dispose()
+        this.scripts.dispose()
         this.bufferStorage.dispose()
         this.imageStorage.dispose()
         this.samplerStorage.dispose()
