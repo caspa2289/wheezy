@@ -16,9 +16,6 @@
     "keywords": [],
     "author": "caspa2289",
     "license": "MIT-Modern-Variant",
-    "trustedDependencies": [
-        "bun-git-hooks"
-    ],
     "devDependencies": {
         "@types/bun": "1.4.4",
         "@webgpu/types": "0.1.44",

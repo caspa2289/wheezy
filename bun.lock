@@ -36,9 +36,6 @@
       "version": "0.1.0",
     },
   },
-  "trustedDependencies": [
-    "bun-git-hooks",
-  ],
   "packages": {
     "@babel/runtime": ["@babel/runtime@7.29.13", "", {}, "sha512-v+oN26xP4YIlQsbQ/CbTH1WG5m/l/DjKKZNy/Kp3f/AFvbgt7Em/D0FeMM3O2hX0YzeN2M16W8lOpyhIkfCBcQ=="],
 

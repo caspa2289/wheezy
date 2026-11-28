@@ -1,3 +1,5 @@
+import type { IMesh } from '../Mesh'
+
 export interface IMeshRenderDataStorage {
     data: Map<string, IMeshRenderData>
     /**
@@ -8,6 +10,7 @@ export interface IMeshRenderDataStorage {
 }
 
 export interface IMeshRenderData {
+    mesh: IMesh
     positionsBuffer: GPUBuffer
     indicesBuffer: GPUBuffer
     textureCoordinatesBuffer: GPUBuffer

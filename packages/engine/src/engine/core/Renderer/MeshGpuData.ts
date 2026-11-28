@@ -23,6 +23,7 @@ export class MeshGpuData {
     #pipelines: Pipelines
     #environment: Environment
     #skinning: SkinningUploader
+    #scenes = new Set<IScene>()
     #nextMaterialSortId = 1
 
     constructor(
@@ -58,23 +59,8 @@ export class MeshGpuData {
         return buffer
     }
 
-    public buildRenderPipeline(mesh: IMesh, scene: IScene) {
-        const device = this.#device
-
-        const materialParamsBuffer = device.createBuffer({
-            size: 8 * 4,
-            usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
-            mappedAtCreation: true,
-        })
-        const params = new Float32Array(materialParamsBuffer.getMappedRange())
-        params.set(mesh.material.baseColorFactor, 0)
-        params.set(
-            [mesh.material.metallicFactor, mesh.material.roughnessFactor],
-            4
-        )
-        materialParamsBuffer.unmap()
-
-        const materialBindGroup = device.createBindGroup({
+    #createMaterialBindGroup(mesh: IMesh, materialParamsBuffer: GPUBuffer) {
+        return this.#device.createBindGroup({
             label: 'material and sampler bindgroup',
             layout: this.#layouts.material,
             entries: [
@@ -135,6 +121,40 @@ export class MeshGpuData {
                 },
             ],
         })
+    }
+
+    public updateSkyboxBindGroups() {
+        for (const scene of this.#scenes) {
+            for (const entry of scene.meshRenderDataStorage.data.values()) {
+                entry.materialBindGroup = this.#createMaterialBindGroup(
+                    entry.mesh,
+                    entry.materialParamsBuffer
+                )
+            }
+        }
+    }
+
+    public buildRenderPipeline(mesh: IMesh, scene: IScene) {
+        const device = this.#device
+        this.#scenes.add(scene)
+
+        const materialParamsBuffer = device.createBuffer({
+            size: 8 * 4,
+            usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
+            mappedAtCreation: true,
+        })
+        const params = new Float32Array(materialParamsBuffer.getMappedRange())
+        params.set(mesh.material.baseColorFactor, 0)
+        params.set(
+            [mesh.material.metallicFactor, mesh.material.roughnessFactor],
+            4
+        )
+        materialParamsBuffer.unmap()
+
+        const materialBindGroup = this.#createMaterialBindGroup(
+            mesh,
+            materialParamsBuffer
+        )
 
         // skinning + morph registration: palette run, morph block and the
         // shared anim-draw slot carrying both base indices for this mesh.
@@ -215,6 +235,7 @@ export class MeshGpuData {
         )
 
         const meshDataEntry: IMeshRenderData = {
+            mesh,
             materialParamsBuffer,
             materialBindGroup,
             shadowRenderPipeline: shadowPipeline.pipeline,
@@ -281,6 +302,7 @@ export class MeshGpuData {
             this.#releaseEntry(scene, meshId)
         }
         this.#skinning.releaseSkins(scene.skins)
+        this.#scenes.delete(scene)
     }
 
     #releaseEntry(scene: IScene, meshId: string) {

@@ -162,10 +162,12 @@ export class Renderer implements IRenderer {
 
     public async setDefaultSkyBoxTexture() {
         await this.#environment.setDefaultSkyBoxTexture()
+        this.#meshGpuData.updateSkyboxBindGroups()
     }
 
     public setSkyBoxTexture(bitmaps: TSkyboxBitmaps) {
         this.#environment.setSkyBoxTexture(bitmaps)
+        this.#meshGpuData.updateSkyboxBindGroups()
     }
 
     public buildRenderPipeline(mesh: IMesh, scene: IScene) {
