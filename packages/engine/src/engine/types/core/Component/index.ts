@@ -6,6 +6,7 @@ import { type IMesh } from '../Mesh'
 import { type ICollider, type IRigidBody } from '../physics'
 import { type IScriptComponent } from '../scripting'
 import { type ITransform } from '../Transform'
+import { type IAudioListener, type IAudioSource } from '../audio'
 
 /** property editor kinds — what a UI should render for an `IPropertySchema` */
 export type TPropertyKind =
@@ -66,6 +67,8 @@ export interface IComponentTypeMap {
     [EntityTypes.rigidBody]: IRigidBody
     [EntityTypes.collider]: ICollider
     [EntityTypes.script]: IScriptComponent
+    [EntityTypes.audioListener]: IAudioListener
+    [EntityTypes.audioSource]: IAudioSource
 }
 
 export type TComponentOfType<T extends EntityTypes> =

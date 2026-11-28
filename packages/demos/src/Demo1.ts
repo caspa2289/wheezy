@@ -1,4 +1,6 @@
 import {
+    AudioListener,
+    AudioSource,
     Collider,
     GameObject,
     type IGameObject,
@@ -7,6 +9,7 @@ import {
     PhysicsLayer,
     RigidBody,
     Scene,
+    ScriptComponent,
     SpotLight,
     type TSkyboxBitmaps,
     Transform,
@@ -21,6 +24,7 @@ import {
 } from '@wheezy/editor/runtime'
 import { vec3, vec4 } from 'wgpu-matrix'
 import { setupPhysicsCrates } from './PhysicsCrates'
+import SpatialAudioController from './SpatialAudioController'
 
 const WALL_SCALE = 6
 // raw POSITION max.z, which the node rotation turns into world +Y
@@ -99,6 +103,7 @@ export class Demo1 extends Scene implements IScene {
         this.objectManager.addObject(this.#player, this.root)
         this.objectManager.addObject(this.#flashlightOffset, this.#player)
         this.objectManager.addObject(this.camera, this.#player)
+        new AudioListener(this.camera, this.audio)
 
         this.#controller = new FPSController({
             gameObject: this.#player,
@@ -181,6 +186,7 @@ export class Demo1 extends Scene implements IScene {
 
         this.#setupLights()
         await this.#setupSkyBox()
+        await this.#setupAudio()
     }
 
     /**
@@ -234,6 +240,43 @@ export class Demo1 extends Scene implements IScene {
             { animator: babyShrek.animator!, defaultClip: 'mixamo.com' },
             { animator: skibidi.animator!, defaultClip: 'Animation' },
         ])
+    }
+
+    async #setupAudio() {
+        const [loopClip, pulseClip] = await Promise.all([
+            this.audio.loadClip('static/audio/spatial-loop.wav'),
+            this.audio.loadClip('static/audio/spatial-pulse.wav'),
+        ])
+        const emitter = new GameObject()
+        emitter.name = 'Spatial Audio Emitter'
+        new Transform(emitter)
+        this.objectManager.addObject(emitter, this.root)
+
+        const loop = new AudioSource(emitter, this.audio, {
+            clip: loopClip,
+            playOnAwake: true,
+            loop: true,
+            volume: 0.35,
+            refDistance: 2,
+            maxDistance: 40,
+            rolloffFactor: 1.2,
+        })
+        const pulse = new AudioSource(emitter, this.audio, {
+            clip: pulseClip,
+            volume: 0.6,
+            refDistance: 2,
+            maxDistance: 40,
+            rolloffFactor: 1.2,
+        })
+        new ScriptComponent(emitter, this.scripts, SpatialAudioController, {
+            asset: 'SpatialAudioController',
+        })
+        ;(globalThis as Record<string, unknown>).__wheezyAudioDemo = {
+            scene: this,
+            emitter,
+            loop,
+            pulse,
+        }
     }
 
     async #setupSkyBox() {

@@ -13,6 +13,7 @@ export type EditorIcon =
     | 'model'
     | 'script'
     | 'prefab'
+    | 'audio'
 
 const paths: Record<EditorIcon, string> = {
     play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>',
@@ -31,6 +32,7 @@ const paths: Record<EditorIcon, string> = {
     model: '<path d="m12 2 9 5v10l-9 5-9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10M7.5 4.5l9 5"/>',
     script: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 12l-2 2 2 2M15 12l2 2-2 2M13 11l-2 8"/>',
     prefab: '<path d="m12 2 8 4.5v9L12 20l-8-4.5v-9z"/><path d="m4 6.5 8 4.5 8-4.5M12 11v9"/><path d="M17 3v5M14.5 5.5h5"/>',
+    audio: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/>',
 }
 
 export function icon(name: EditorIcon, size = 16): SVGSVGElement {

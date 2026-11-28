@@ -138,6 +138,7 @@ export class HierarchyPanel {
         item('Spot Light', 'light:spot')
         menu.append(el('hr'))
         item('Camera', 'camera')
+        item('Audio Source', 'audioSource')
         item('Physics Ground', 'ground')
         const models = this.#handlers.modelAssets()
         if (models.length > 0) {

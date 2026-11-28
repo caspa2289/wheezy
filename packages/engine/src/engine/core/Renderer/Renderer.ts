@@ -335,6 +335,11 @@ export class Renderer implements IRenderer {
         const afterPhysics = performance.now()
         Profiler.sample('physics', afterPhysics - afterAnimation)
 
+        // audio reads final world poses after gameplay, animation and physics
+        scene.audio.update()
+        const afterAudio = performance.now()
+        Profiler.sample('audio', afterAudio - afterPhysics)
+
         // resolve every light's world pose from its parent's scene-tree world
         // matrix — before the gizmos and all light consumers read them
         this.#lightUploader.resolvePoses(scene)
@@ -460,7 +465,7 @@ export class Renderer implements IRenderer {
         this.#environment.updateFrameParams(scene.camera)
 
         const afterUploads = performance.now()
-        Profiler.sample('uploads', afterUploads - afterPhysics)
+        Profiler.sample('uploads', afterUploads - afterAudio)
 
         this.#traversal.traverse(scene, this.#meshGpuData)
         // joint palettes (jointWorld × inverseBind from the traversal

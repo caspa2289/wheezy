@@ -25,6 +25,7 @@ import {
     removeComponentCommand,
     renameNodeCommand,
     reparentNodeCommand,
+    setAudioSourceAssetCommand,
     setPropertyCommand,
     setTransformCommand,
 } from './commands/operations'
@@ -125,6 +126,7 @@ export class EditorApp {
             },
             onImportModel: () => this.#assets.importModel(),
             onImportScript: () => this.#assets.importScript(),
+            onImportAudio: () => this.#assets.importAudio(),
             onNewScript: () => this.#assets.newScript(),
             onUndo: () => {
                 void this.commands.undo()
@@ -143,6 +145,10 @@ export class EditorApp {
             },
             onToggleCameraGizmos: () => {
                 this.scene.showCameraGizmos = !this.scene.showCameraGizmos
+                this.#syncGizmoToggles()
+            },
+            onToggleAudioGizmos: () => {
+                this.scene.showAudioGizmos = !this.scene.showAudioGizmos
                 this.#syncGizmoToggles()
             },
             onToggleGizmoSpace: () => {
@@ -181,7 +187,9 @@ export class EditorApp {
             },
             {
                 gizmoProxiesVisible: () =>
-                    this.scene.showLightGizmos || this.scene.showCameraGizmos,
+                    this.scene.showLightGizmos ||
+                    this.scene.showCameraGizmos ||
+                    this.scene.showAudioGizmos,
             }
         )
 
@@ -305,6 +313,14 @@ export class EditorApp {
                         this.scene.showLightGizmos = true
                         this.#syncGizmoToggles()
                     }
+                    if (
+                        components.some(
+                            (component) => component.type === 'audioSource'
+                        )
+                    ) {
+                        this.scene.showAudioGizmos = true
+                        this.#syncGizmoToggles()
+                    }
                     void this.commands.execute(
                         addComponentCommand(context, nodeId, json)
                     )
@@ -313,6 +329,16 @@ export class EditorApp {
                     void this.commands.execute(
                         removeComponentCommand(context, nodeId, target)
                     ),
+                setAudioAsset: (nodeId, sourceIndex, assetId) => {
+                    void this.commands.execute(
+                        setAudioSourceAssetCommand(
+                            context,
+                            nodeId,
+                            sourceIndex,
+                            assetId
+                        )
+                    )
+                },
                 openScript: (assetId) => {
                     void this.openScript(assetId)
                 },
@@ -327,12 +353,7 @@ export class EditorApp {
                 },
                 registerAsset: (assetId, path, kind) => {
                     if (!this.scene.bindings.assets.has(assetId)) {
-                        this.scene.bindings.assets.set(
-                            assetId,
-                            kind === 'glb'
-                                ? { kind, path }
-                                : { kind: 'script', path }
-                        )
+                        this.scene.bindings.assets.set(assetId, { kind, path })
                     }
                 },
                 onChanged: (message) => {
@@ -816,12 +837,33 @@ export class EditorApp {
             }
             return this.#create('model', asset.assetId, parentNodeId, position)
         }
+        if (asset.kind === 'audio') {
+            if (!parentNodeId) {
+                this.#updateStatus('drop audio onto a scene object', true)
+                return null
+            }
+            if (!this.#registerDroppedAsset(asset)) {
+                return null
+            }
+            await this.commands.execute(
+                addComponentCommand(this.#createContext(), parentNodeId, {
+                    type: 'audioSource',
+                    asset: asset.assetId!,
+                    enabled: true,
+                    playOnAwake: true,
+                    spatial: true,
+                })
+            )
+            return parentNodeId
+        }
         return this.instantiatePrefab(asset.path, parentNodeId, position)
     }
 
     #registerDroppedAsset(asset: IAssetDragData): boolean {
         if (
-            (asset.kind !== 'model' && asset.kind !== 'script') ||
+            (asset.kind !== 'model' &&
+                asset.kind !== 'script' &&
+                asset.kind !== 'audio') ||
             !asset.assetId
         ) {
             this.#updateStatus(`asset '${asset.path}' has no asset id`, true)
@@ -832,7 +874,9 @@ export class EditorApp {
                 asset.assetId,
                 asset.kind === 'model'
                     ? { kind: 'glb', path: asset.path }
-                    : { kind: 'script', path: asset.path }
+                    : asset.kind === 'script'
+                      ? { kind: 'script', path: asset.path }
+                      : { kind: 'audio', path: asset.path }
             )
         }
         return true
@@ -1165,6 +1209,16 @@ export class EditorApp {
                 zNear: 0.1,
                 zFar: 1000,
             })
+        } else if (kind === 'audioSource') {
+            spec.name = this.#uniqueName('Audio Source')
+            spec.matrix = translationMatrix(0, 1, 0)
+            spec.components.push({
+                type: 'audioSource',
+                enabled: true,
+                playOnAwake: true,
+                spatial: true,
+                volume: 1,
+            })
         } else if (kind === 'ground') {
             spec.name = this.#uniqueName('Ground')
             spec.matrix = translationMatrix(0, -0.5, 0)
@@ -1199,6 +1253,9 @@ export class EditorApp {
             this.#syncGizmoToggles()
         } else if (kind === 'camera') {
             this.scene.showCameraGizmos = true
+            this.#syncGizmoToggles()
+        } else if (kind === 'audioSource') {
+            this.scene.showAudioGizmos = true
             this.#syncGizmoToggles()
         }
         const createdId = spec.nodeId!
@@ -1307,7 +1364,8 @@ export class EditorApp {
         this.#ui.setGizmoToggles(
             this.scene.showLightGizmos,
             this.scene.showColliderGizmos,
-            this.scene.showCameraGizmos
+            this.scene.showCameraGizmos,
+            this.scene.showAudioGizmos
         )
     }
 

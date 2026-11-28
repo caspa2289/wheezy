@@ -1,5 +1,7 @@
 import type {
     IAnimatorComponentJson,
+    IAudioListenerComponentJson,
+    IAudioSourceComponentJson,
     ICameraComponentJson,
     IColliderComponentJson,
     IDirectionalLightComponentJson,
@@ -429,6 +431,61 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
                 nodeBody(
                     `${animatorVar}?.play(${str(json.defaultClip)}${options.length > 0 ? `, { ${options.join(', ')} }` : ''})`
                 )
+                break
+            }
+            case 'audioListener': {
+                const json = component as IAudioListenerComponentJson
+                engineImports.add('AudioListener')
+                nodeBody(
+                    `new AudioListener(${varName}, scene.audio, { enabled: ${json.enabled ?? true} })`
+                )
+                break
+            }
+            case 'audioSource': {
+                const json = component as IAudioSourceComponentJson
+                const asset = json.asset
+                    ? document.assets?.[json.asset]
+                    : undefined
+                if (json.asset && (!asset || asset.kind !== 'audio')) {
+                    nodeBody(
+                        `// audio source references unknown asset '${json.asset}' — skipped`
+                    )
+                    break
+                }
+                engineImports.add('AudioSource')
+                let clipExpression = 'null'
+                const audioAsset = asset?.kind === 'audio' ? asset : undefined
+                if (audioAsset) {
+                    const clipVar = name(`${varName} ${json.asset} clip`)
+                    nodeBody(
+                        `const ${clipVar} = await scene.audio.loadClip('./static/${audioAsset.path}')`
+                    )
+                    clipExpression = clipVar
+                }
+                nodeBody(`new AudioSource(${varName}, scene.audio, {`)
+                nodeBody(`    clip: ${clipExpression},`)
+                nodeBody(`    enabled: ${json.enabled ?? true},`)
+                nodeBody(`    playOnAwake: ${json.playOnAwake ?? false},`)
+                nodeBody(`    spatial: ${json.spatial ?? true},`)
+                nodeBody(`    loop: ${json.loop ?? false},`)
+                nodeBody(`    volume: ${num(json.volume ?? 1)},`)
+                nodeBody(`    muted: ${json.muted ?? false},`)
+                nodeBody(`    playbackRate: ${num(json.playbackRate ?? 1)},`)
+                nodeBody(`    panningModel: '${json.panningModel ?? 'HRTF'}',`)
+                nodeBody(
+                    `    distanceModel: '${json.distanceModel ?? 'inverse'}',`
+                )
+                nodeBody(`    refDistance: ${num(json.refDistance ?? 1)},`)
+                nodeBody(`    maxDistance: ${num(json.maxDistance ?? 10000)},`)
+                nodeBody(`    rolloffFactor: ${num(json.rolloffFactor ?? 1)},`)
+                nodeBody(
+                    `    coneInnerAngle: ${num(json.coneInnerAngle ?? 360)},`
+                )
+                nodeBody(
+                    `    coneOuterAngle: ${num(json.coneOuterAngle ?? 360)},`
+                )
+                nodeBody(`    coneOuterGain: ${num(json.coneOuterGain ?? 0)},`)
+                nodeBody(`})`)
                 break
             }
             case 'script': {

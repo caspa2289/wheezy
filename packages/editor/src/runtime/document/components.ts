@@ -1,4 +1,6 @@
 import {
+    AudioListener,
+    AudioSource,
     Collider,
     DirectionalLightV2,
     EntityTypes,
@@ -20,6 +22,8 @@ import { scriptPropertyDefaults } from '../scripting/ScriptLibrary'
 import { type DocumentBindings } from './bindings'
 import {
     type IAnimatorComponentJson,
+    type IAudioListenerComponentJson,
+    type IAudioSourceComponentJson,
     type ICharacterControllerComponentJson,
     type IColliderComponentJson,
     type IDirectionalLightComponentJson,
@@ -38,8 +42,8 @@ import {
 /**
  * The component descriptor logic: `applyComponent` instantiates one document
  * component onto a live node, `serializeComponents` reads a live node back
- * into document JSON (canonical order: model, camera, rigidBody, colliders,
- * lights, animator, characterController, scripts — documents stay diff-stable).
+ * into document JSON (canonical order: model, camera, listener, rigidBody,
+ * colliders, lights, animator, controller, sources, scripts — diff-stable).
  *
  * Components whose authored state is not fully recoverable from the live
  * object (animator playback config, controller options) round-trip through
@@ -259,6 +263,48 @@ export async function applyComponent(
             }
             return
         }
+        case 'audioListener': {
+            new AudioListener(node, scene.audio, { enabled: json.enabled })
+            return
+        }
+        case 'audioSource': {
+            const asset = json.asset
+                ? bindings.assets.get(json.asset)
+                : undefined
+            if (json.asset && (!asset || asset.kind !== 'audio')) {
+                throw new Error(
+                    `wheezy editor: audio source references unknown audio asset '${json.asset}'`
+                )
+            }
+            const audioAsset = asset?.kind === 'audio' ? asset : undefined
+            const clip = audioAsset
+                ? await scene.audio.loadClip(
+                      context.assetBase + audioAsset.path
+                  )
+                : null
+            const source = new AudioSource(node, scene.audio, {
+                clip,
+                enabled: json.enabled,
+                playOnAwake: json.playOnAwake,
+                spatial: json.spatial,
+                loop: json.loop,
+                volume: json.volume,
+                muted: json.muted,
+                playbackRate: json.playbackRate,
+                panningModel: json.panningModel,
+                distanceModel: json.distanceModel,
+                refDistance: json.refDistance,
+                maxDistance: json.maxDistance,
+                rolloffFactor: json.rolloffFactor,
+                coneInnerAngle: json.coneInnerAngle,
+                coneOuterAngle: json.coneOuterAngle,
+                coneOuterGain: json.coneOuterGain,
+            })
+            if (json.asset) {
+                bindings.setAudioAsset(source.id, json.asset)
+            }
+            return
+        }
         case 'script': {
             const asset = bindings.assets.get(json.asset)
             if (!asset || asset.kind !== 'script') {
@@ -349,6 +395,14 @@ export function serializeComponents(
         } satisfies ICameraComponentJson)
     }
 
+    const listener = gameObject.getComponent(EntityTypes.audioListener)
+    if (listener) {
+        out.push({
+            type: 'audioListener',
+            enabled: listener.enabled,
+        } satisfies IAudioListenerComponentJson)
+    }
+
     const body = gameObject.getComponent(EntityTypes.rigidBody)
     if (body) {
         out.push({
@@ -417,6 +471,29 @@ export function serializeComponents(
     if (controller) {
         out.push(controller as ICharacterControllerComponentJson)
     }
+    for (const source of gameObject.getComponents(EntityTypes.audioSource)) {
+        const asset = bindings.audioAssetOf(source.id)
+        out.push({
+            type: 'audioSource',
+            ...(asset ? { asset } : {}),
+            enabled: source.enabled,
+            playOnAwake: source.playOnAwake,
+            spatial: source.spatial,
+            loop: source.loop,
+            volume: source.volume,
+            muted: source.muted,
+            playbackRate: source.playbackRate,
+            panningModel: source.panningModel,
+            distanceModel: source.distanceModel,
+            refDistance: source.refDistance,
+            maxDistance: source.maxDistance,
+            rolloffFactor: source.rolloffFactor,
+            coneInnerAngle: source.coneInnerAngle,
+            coneOuterAngle: source.coneOuterAngle,
+            coneOuterGain: source.coneOuterGain,
+        } satisfies IAudioSourceComponentJson)
+    }
+
     for (const script of gameObject.getComponents(EntityTypes.script)) {
         out.push({
             type: 'script',

@@ -10,7 +10,8 @@ export interface EditorUi {
     setGizmoToggles: (
         lights: boolean,
         colliders: boolean,
-        cameras: boolean
+        cameras: boolean,
+        audio: boolean
     ) => void
     setTool: (tool: TTransformTool) => void
     setGizmoSpace: (space: TGizmoSpace) => void
@@ -22,6 +23,7 @@ export interface EditorUiHandlers {
     onExport: () => void
     onImportModel: () => void
     onImportScript: () => void
+    onImportAudio: () => void
     onNewScript: () => void
     onUndo: () => void
     onRedo: () => void
@@ -29,6 +31,7 @@ export interface EditorUiHandlers {
     onToggleLightGizmos: () => void
     onToggleColliderGizmos: () => void
     onToggleCameraGizmos: () => void
+    onToggleAudioGizmos: () => void
     onToggleGizmoSpace: () => void
 }
 
@@ -111,7 +114,12 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         assets: true,
         inspector: true,
     }
-    const gizmoState = { lights: true, colliders: false, cameras: true }
+    const gizmoState = {
+        lights: true,
+        colliders: false,
+        cameras: true,
+        audio: true,
+    }
     let activeMenu: HTMLElement | undefined
     let activeAnchor: HTMLElement | undefined
 
@@ -193,6 +201,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
             'separator',
             { label: 'Import model…', action: handlers.onImportModel },
             { label: 'Import TS script…', action: handlers.onImportScript },
+            { label: 'Import audio…', action: handlers.onImportAudio },
             { label: 'New script…', action: handlers.onNewScript },
         ])
     })
@@ -231,6 +240,12 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
                 label: 'Camera gizmos',
                 checked: () => gizmoState.cameras,
                 action: handlers.onToggleCameraGizmos,
+                keepOpen: true,
+            },
+            {
+                label: 'Audio source gizmos',
+                checked: () => gizmoState.audio,
+                action: handlers.onToggleAudioGizmos,
                 keepOpen: true,
             },
         ])
@@ -311,12 +326,13 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
             undoState = [canUndo, canRedo]
             applyUndoState()
         },
-        setGizmoToggles(lights, colliders, cameras) {
+        setGizmoToggles(lights, colliders, cameras, audio) {
             gizmoState.lights = lights
             gizmoState.colliders = colliders
             gizmoState.cameras = cameras
+            gizmoState.audio = audio
             viewButton.dataset['active'] = String(
-                lights || colliders || cameras
+                lights || colliders || cameras || audio
             )
         },
         setTool(activeTool) {

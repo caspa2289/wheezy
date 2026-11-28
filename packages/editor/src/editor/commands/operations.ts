@@ -20,6 +20,7 @@ import {
     type TMatrixJson,
 } from '../../runtime'
 import { type IEditorCommand } from './CommandStack'
+import { AudioSourceGizmo } from '../gizmos/AudioSourceGizmo'
 
 /**
  * Undoable editor operations. Every document mutation goes through one of
@@ -366,6 +367,69 @@ export function setPropertyCommand(
     }
 }
 
+export function setAudioSourceAssetCommand(
+    ctx: IEditorContext,
+    nodeId: string,
+    sourceIndex: number,
+    assetId: string | null
+): IEditorCommand {
+    let previousAsset: string | undefined
+    let previousClip: AudioBuffer | null = null
+    let captured = false
+
+    const apply = async (nextAsset: string | null) => {
+        const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+        const source = gameObject?.getComponents(EntityTypes.audioSource)[
+            sourceIndex
+        ]
+        if (!gameObject || !source) {
+            return
+        }
+        if (!captured) {
+            previousAsset = ctx.bindings.audioAssetOf(source.id)
+            previousClip = source.clip
+            captured = true
+        }
+
+        let clip: AudioBuffer | null = null
+        if (nextAsset) {
+            const asset = ctx.bindings.assets.get(nextAsset)
+            if (!asset || asset.kind !== 'audio') {
+                throw new Error(
+                    `wheezy editor: unknown audio asset '${nextAsset}'`
+                )
+            }
+            clip = await ctx.scene.audio.loadClip(ctx.assetBase + asset.path)
+        }
+        source.clip = clip
+        if (nextAsset) {
+            ctx.bindings.setAudioAsset(source.id, nextAsset)
+        } else {
+            ctx.bindings.clearAudioAsset(source.id)
+        }
+        ctx.onNodesChanged([nodeId])
+    }
+
+    return {
+        label: 'audioSource.asset',
+        do: () => apply(assetId),
+        undo: () => {
+            if (previousAsset) {
+                return apply(previousAsset)
+            }
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            const source = gameObject?.getComponents(EntityTypes.audioSource)[
+                sourceIndex
+            ]
+            if (source) {
+                source.clip = previousClip
+                ctx.bindings.clearAudioAsset(source.id)
+                ctx.onNodesChanged([nodeId])
+            }
+        },
+    }
+}
+
 /** which component of a node a removal targets */
 export type TComponentTarget =
     | { kind: 'rigidBody' }
@@ -373,6 +437,8 @@ export type TComponentTarget =
     | { kind: 'light'; index: number }
     | { kind: 'primitive' }
     | { kind: 'script'; index: number }
+    | { kind: 'audioListener' }
+    | { kind: 'audioSource'; index: number }
 
 /**
  * Component removal, the mirror of addComponentCommand: do() destroys the
@@ -419,6 +485,17 @@ export function removeComponentCommand(
                     (json) => json.type === 'script'
                 )
                 const json = scripts[target.index]
+                return json ? [json] : []
+            }
+            case 'audioListener':
+                return serialized.filter(
+                    (json) => json.type === 'audioListener'
+                )
+            case 'audioSource': {
+                const sources = serialized.filter(
+                    (json) => json.type === 'audioSource'
+                )
+                const json = sources[target.index]
                 return json ? [json] : []
             }
         }
@@ -482,6 +559,23 @@ export function removeComponentCommand(
                     gameObject
                         .getComponents(EntityTypes.script)
                         [target.index]?.destroy()
+                    break
+                }
+                case 'audioListener': {
+                    gameObject
+                        .getComponent(EntityTypes.audioListener)
+                        ?.destroy()
+                    break
+                }
+                case 'audioSource': {
+                    const source = gameObject.getComponents(
+                        EntityTypes.audioSource
+                    )[target.index]
+                    if (source) {
+                        AudioSourceGizmo.releaseSource(ctx.scene, source)
+                        ctx.bindings.clearAudioAsset(source.id)
+                        source.destroy()
+                    }
                     break
                 }
             }
@@ -637,6 +731,32 @@ export function addComponentCommand(
                         for (let i = scripts.length - 1; i >= 0; i--) {
                             if (scripts[i]!.asset === item.asset) {
                                 scripts[i]!.destroy()
+                                break
+                            }
+                        }
+                        break
+                    }
+                    case 'audioListener': {
+                        gameObject
+                            .getComponent(EntityTypes.audioListener)
+                            ?.destroy()
+                        break
+                    }
+                    case 'audioSource': {
+                        const sources = gameObject.getComponents(
+                            EntityTypes.audioSource
+                        )
+                        for (let i = sources.length - 1; i >= 0; i--) {
+                            if (
+                                ctx.bindings.audioAssetOf(sources[i]!.id) ===
+                                item.asset
+                            ) {
+                                AudioSourceGizmo.releaseSource(
+                                    ctx.scene,
+                                    sources[i]!
+                                )
+                                ctx.bindings.clearAudioAsset(sources[i]!.id)
+                                sources[i]!.destroy()
                                 break
                             }
                         }

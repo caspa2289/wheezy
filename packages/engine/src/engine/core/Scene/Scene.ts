@@ -1,6 +1,7 @@
 import { vec3 } from 'wgpu-matrix'
 import {
     type IAnimationSystem,
+    type IAudioSystem,
     type IBufferStorage,
     EntityTypes,
     type IGameObject,
@@ -18,7 +19,7 @@ import {
 import { type ICamera } from '../../types/core/Camera'
 import { BufferStorage } from '../BufferStorage'
 import { ArcBallCamera } from '../cameras/ArcBallCamera'
-import { isEngineReady, renderer } from '../globals'
+import { engine, isEngineReady, renderer } from '../globals'
 import { ImageStorage } from '../ImageStorage'
 import { type ILightSourceV2 } from '../lights/LightSourceV2'
 import { MaterialStorage } from '../MaterialStorage'
@@ -33,6 +34,7 @@ import { type IPointLight, type ISpotLight } from '../lights'
 import { AnimationSystem } from '../animation'
 import { PhysicsSystem } from '../physics'
 import { ScriptSystem } from '../scripting'
+import { AudioSystem } from '../audio'
 import { type IPhysicsSystem } from '../../types'
 
 export class Scene implements IScene {
@@ -55,6 +57,7 @@ export class Scene implements IScene {
     readonly animations: IAnimationSystem = new AnimationSystem()
     readonly physics: IPhysicsSystem = new PhysicsSystem()
     readonly scripts: IScriptSystem = new ScriptSystem(this)
+    readonly audio: IAudioSystem
     /** per-frame gizmo hooks run by the renderer — empty by default; consumers opt in (e.g. the editor runtime's registerDefaultGizmos) */
     gizmoSyncers: Array<(scene: IScene) => void> = []
     /** hooks run when a light is destroyed, releasing outside-owned per-light parts (e.g. gizmo markers) */
@@ -69,6 +72,7 @@ export class Scene implements IScene {
             )
         }
 
+        this.audio = new AudioSystem(this, engine.audio)
         this.#samplerStorage = new SamplerStorage(renderer.device)
 
         this.#root = new GameObject()
@@ -203,7 +207,7 @@ export class Scene implements IScene {
     /**
      * Full scene teardown: destroys every object in the tree (the scene root
      * included), releases the scene's renderer-side GPU resources and
-     * storages, and disposes the physics world and animation registry. The
+     * storages, and disposes physics, animation, scripting and audio. The
      * scene must not be the active `engine.scene` while disposing — switch
      * scenes first (`engine.scene = undefined` kills the rAF chain).
      */
@@ -246,6 +250,7 @@ export class Scene implements IScene {
         this.physics.dispose()
         this.animations.dispose()
         this.scripts.dispose()
+        this.audio.dispose()
         this.bufferStorage.dispose()
         this.imageStorage.dispose()
         this.samplerStorage.dispose()

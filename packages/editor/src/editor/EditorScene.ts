@@ -9,6 +9,7 @@ import { vec3 } from 'wgpu-matrix'
 import { DocumentBindings } from '../runtime'
 import { LightGizmo, PhysicsGizmo } from '../runtime/gizmos'
 import { CameraGizmo } from './gizmos/CameraGizmo'
+import { AudioSourceGizmo } from './gizmos/AudioSourceGizmo'
 import { EditorCameraRig } from './EditorCameraRig'
 import { EditorGrid } from './gizmos/EditorGrid'
 
@@ -36,6 +37,7 @@ export class EditorScene extends Scene {
     // collider gizmos blanket the scene in green boxes
     showColliderGizmos = false
     showCameraGizmos = true
+    showAudioGizmos = true
     /** per-frame editor hook (transform-gizmo sync), set by EditorApp */
     onEditorFrame?: (dt: number) => void
 
@@ -71,6 +73,7 @@ export class EditorScene extends Scene {
         this.gizmoSyncers = [
             (scene) => LightGizmo.sync(scene, this.showLightGizmos),
             (scene) => PhysicsGizmo.sync(scene, this.showColliderGizmos),
+            (scene) => AudioSourceGizmo.sync(scene, this.showAudioGizmos),
             (scene) =>
                 CameraGizmo.sync(
                     scene,
@@ -87,6 +90,7 @@ export class EditorScene extends Scene {
         this.physics.enabled = false
         this.animations.enabled = false
         this.scripts.enabled = false
+        this.audio.enabled = false
     }
 
     override onRender(dt: number) {

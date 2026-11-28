@@ -27,7 +27,7 @@ import { SCENE_SELECTION } from './hierarchy'
  * touches component fields directly, so any component that describes itself
  * becomes editable for free. Cards: node header (name + delete), Transform
  * (T/R/S vec3 rows), then one card per present component (camera, lights,
- * rigid body, colliders, animator, character controller), plus an
+ * audio, rigid body, colliders, animator, character controller), plus an
  * scripts, plus an "Add Component" menu for the supported set.
  */
 
@@ -45,6 +45,11 @@ export interface IInspectorHandlers {
         json: TComponentJson | TComponentJson[]
     ) => void
     removeComponent: (nodeId: string, target: TComponentTarget) => void
+    setAudioAsset: (
+        nodeId: string,
+        sourceIndex: number,
+        assetId: string | null
+    ) => void
     openScript: (assetId: string) => void
 }
 
@@ -204,6 +209,71 @@ export class InspectorPanel {
                         this.#handlers.removeComponent(nodeId, {
                             kind: 'light',
                             index: lightIndex,
+                        })
+                )
+            )
+        })
+
+        const listener = gameObject.getComponent(EntityTypes.audioListener)
+        if (listener) {
+            this.#container.append(
+                this.#buildCard(
+                    nodeId,
+                    'Audio Listener',
+                    listener.describe(),
+                    undefined,
+                    () =>
+                        this.#handlers.removeComponent(nodeId, {
+                            kind: 'audioListener',
+                        })
+                )
+            )
+        }
+        const audioSources = gameObject.getComponents(EntityTypes.audioSource)
+        audioSources.forEach((source, sourceIndex) => {
+            const audioAssetIds = [...bindings.assets.entries()]
+                .filter(([, asset]) => asset.kind === 'audio')
+                .map(([assetId]) => assetId)
+            this.#container.append(
+                this.#buildCard(
+                    nodeId,
+                    `Audio Source ${sourceIndex + 1}`,
+                    [
+                        {
+                            key: 'asset',
+                            label: 'Audio Asset',
+                            kind: 'select',
+                            options: ['', ...audioAssetIds],
+                            get: () => bindings.audioAssetOf(source.id) ?? null,
+                        },
+                        {
+                            key: 'state',
+                            label: 'Playback State',
+                            kind: 'string',
+                            get: () => source.state,
+                        },
+                        ...source.describe(),
+                    ],
+                    (schema, value) => {
+                        if (schema.key === 'asset') {
+                            this.#handlers.setAudioAsset(
+                                nodeId,
+                                sourceIndex,
+                                value ? String(value) : null
+                            )
+                        } else {
+                            this.#handlers.setProperty(
+                                nodeId,
+                                `Audio Source ${sourceIndex + 1}`,
+                                schema,
+                                value
+                            )
+                        }
+                    },
+                    () =>
+                        this.#handlers.removeComponent(nodeId, {
+                            kind: 'audioSource',
+                            index: sourceIndex,
                         })
                 )
             )
@@ -516,16 +586,16 @@ export class InspectorPanel {
             )
             row.append(select)
         } else if (schema.kind === 'select') {
-            if (schema.set && schema.options) {
+            if ((schema.set || commitOverride) && schema.options) {
                 const select = document.createElement('select')
                 for (const option of schema.options) {
                     const optionEl = document.createElement('option')
                     optionEl.value = option
-                    optionEl.textContent = option
+                    optionEl.textContent = option || '(none)'
                     select.append(optionEl)
                 }
-                select.value = String(schema.get())
-                select.disabled = !schema.set
+                select.value = String(schema.get() ?? '')
+                select.disabled = !(schema.set || commitOverride)
                 select.addEventListener('keydown', (evt) =>
                     evt.stopPropagation()
                 )
@@ -1146,6 +1216,34 @@ export class InspectorPanel {
             intensity: 1,
             direction: [0, -1, 0],
         })
+        menu.append(el('hr'))
+        item(
+            'Audio Listener',
+            { type: 'audioListener', enabled: true },
+            !scene.audio.listener
+        )
+        item('Audio Source', {
+            type: 'audioSource',
+            enabled: true,
+            playOnAwake: true,
+            spatial: true,
+            loop: false,
+            volume: 1,
+        })
+        const audioAssets = [...bindings.assets.entries()].filter(
+            ([, asset]) => asset.kind === 'audio'
+        )
+        for (const [assetId] of audioAssets) {
+            item(`Audio Source: ${assetId}`, {
+                type: 'audioSource',
+                asset: assetId,
+                enabled: true,
+                playOnAwake: true,
+                spatial: true,
+                loop: false,
+                volume: 1,
+            })
+        }
         const scripts = [...bindings.assets.entries()].filter(
             ([, asset]) => asset.kind === 'script'
         )

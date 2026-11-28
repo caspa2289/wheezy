@@ -21,6 +21,7 @@ export const initEngine = async ({
     try {
         const engineInstance = new Engine()
         await engineInstance.initRenderer(canvas)
+        engineInstance.initAudio()
         if (autoResize) {
             new ResizeObserver(() => {
                 const dpr = window.devicePixelRatio || 1

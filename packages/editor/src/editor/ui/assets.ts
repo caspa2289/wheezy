@@ -5,7 +5,7 @@ import { showContextMenu } from './menu'
 export const ASSET_DRAG_MIME = 'application/x-wheezy-asset'
 
 export interface IAssetDragData {
-    kind: 'model' | 'script' | 'prefab'
+    kind: 'model' | 'script' | 'prefab' | 'audio'
     assetId?: string
     path: string
 }
@@ -14,7 +14,7 @@ export interface IAssetsHandlers {
     registerAsset: (
         assetId: string,
         path: string,
-        kind: 'glb' | 'script'
+        kind: 'glb' | 'script' | 'audio'
     ) => void
     openScript: (assetId: string) => void
     onChanged: (message: string) => void
@@ -53,7 +53,7 @@ function assetName(asset: IAssetDragData): string {
     if (asset.kind === 'prefab') {
         return name.replace(/\.wheezy\.prefab\.json$/i, '')
     }
-    return name.replace(/\.(glb|gltf|ts)$/i, '')
+    return name.replace(/\.(glb|gltf|ts|wav|mp3|ogg|flac|m4a|aac)$/i, '')
 }
 
 export function readAssetDrag(
@@ -69,7 +69,8 @@ export function readAssetDrag(
             value &&
             (value.kind === 'model' ||
                 value.kind === 'script' ||
-                value.kind === 'prefab') &&
+                value.kind === 'prefab' ||
+                value.kind === 'audio') &&
             typeof value.path === 'string'
         ) {
             return {
@@ -132,6 +133,10 @@ export class AssetsPanel {
         this.#importFile('.ts', 'scripts')
     }
 
+    importAudio() {
+        this.#importFile('.wav,.mp3,.ogg,.flac,.m4a,.aac', 'assets')
+    }
+
     newScript() {
         this.#showScriptDialog()
     }
@@ -152,11 +157,20 @@ export class AssetsPanel {
         const root = emptyFolder()
         const registered = new Map<string, IAssetEntry>()
         for (const [assetId, asset] of this.#bindings.assets) {
-            if (asset.kind !== 'glb' && asset.kind !== 'script') {
+            if (
+                asset.kind !== 'glb' &&
+                asset.kind !== 'script' &&
+                asset.kind !== 'audio'
+            ) {
                 continue
             }
             registered.set(asset.path, {
-                kind: asset.kind === 'glb' ? 'model' : 'script',
+                kind:
+                    asset.kind === 'glb'
+                        ? 'model'
+                        : asset.kind === 'script'
+                          ? 'script'
+                          : 'audio',
                 assetId,
                 path: asset.path,
                 registered: true,
@@ -184,13 +198,22 @@ export class AssetsPanel {
                     assetId:
                         kind === 'prefab'
                             ? undefined
-                            : file.replace(/\.(glb|gltf|ts)$/i, ''),
+                            : file.replace(
+                                  /\.(glb|gltf|ts|wav|mp3|ogg|flac|m4a|aac)$/i,
+                                  ''
+                              ),
                     path,
                     registered: false,
                 })
             }
         }
         addFiles(this.#modelFiles, 'assets', 'model', /\.(glb|gltf)$/i)
+        addFiles(
+            this.#modelFiles,
+            'assets',
+            'audio',
+            /\.(wav|mp3|ogg|flac|m4a|aac)$/i
+        )
         addFiles(this.#scriptFiles, 'scripts', 'script', /\.ts$/i)
         addFiles(
             this.#prefabFiles,

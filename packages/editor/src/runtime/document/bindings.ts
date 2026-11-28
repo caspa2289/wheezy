@@ -49,6 +49,7 @@ export class DocumentBindings {
     #nodeIds = new Map<EntityID, string>()
     #goByNodeId = new Map<string, IGameObject>()
     #modelAssets = new Map<EntityID, string>()
+    #audioAssets = new Map<EntityID, string>()
     #modelRoots = new Map<EntityID, IGameObject>()
     #assetOwned = new Set<EntityID>()
     #settings = new Map<EntityID, Map<string, TComponentJson>>()
@@ -90,6 +91,9 @@ export class DocumentBindings {
             this.#nodeIds.delete(gameObject.id)
         }
         this.#modelAssets.delete(gameObject.id)
+        for (const componentId of gameObject.components.keys()) {
+            this.#audioAssets.delete(componentId)
+        }
         this.#modelRoots.delete(gameObject.id)
         this.#settings.delete(gameObject.id)
         this.#controllers.delete(gameObject.id)
@@ -109,6 +113,18 @@ export class DocumentBindings {
 
     modelAssetOf(gameObjectId: EntityID): string | undefined {
         return this.#modelAssets.get(gameObjectId)
+    }
+
+    setAudioAsset(sourceId: EntityID, assetId: string) {
+        this.#audioAssets.set(sourceId, assetId)
+    }
+
+    audioAssetOf(sourceId: EntityID): string | undefined {
+        return this.#audioAssets.get(sourceId)
+    }
+
+    clearAudioAsset(sourceId: EntityID) {
+        this.#audioAssets.delete(sourceId)
     }
 
     modelRootOf(gameObjectId: EntityID): IGameObject | undefined {

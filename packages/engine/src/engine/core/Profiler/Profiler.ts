@@ -4,6 +4,7 @@ export const PROFILER_METRICS = [
     'sceneUpdate',
     'animation',
     'physics',
+    'audio',
     'uploads',
     'traverse',
     'encode',

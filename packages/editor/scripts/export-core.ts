@@ -218,7 +218,7 @@ export async function exportApp(
 
     // copy only the assets the document references
     for (const asset of Object.values(document.assets ?? {})) {
-        if (asset.kind === 'glb') {
+        if (asset.kind === 'glb' || asset.kind === 'audio') {
             await write(
                 `${dir}/static/${asset.path}`,
                 Bun.file(`${projectDir}/${asset.path}`)

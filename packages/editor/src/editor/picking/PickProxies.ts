@@ -611,7 +611,10 @@ export class PickProxies {
         if (hasOwnBounds) {
             return undefined
         }
-        if (target instanceof PerspectiveCamera) {
+        if (
+            target instanceof PerspectiveCamera ||
+            target.getComponents(EntityTypes.audioSource).length > 0
+        ) {
             const world = this.#scene.objectManager.resolveWorldMatrix(
                 target,
                 scratchGizmoWorld

@@ -8,6 +8,8 @@ export enum EntityTypes {
     light = 'light',
     animator = 'animator',
     script = 'script',
+    audioListener = 'audioListener',
+    audioSource = 'audioSource',
 }
 
 export type EntityType = keyof typeof EntityTypes

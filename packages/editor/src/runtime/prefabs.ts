@@ -44,7 +44,12 @@ export function createPrefabDocument(
     }
     for (const node of nodes) {
         for (const component of node.components) {
-            if (component.type === 'model' || component.type === 'script') {
+            if (
+                (component.type === 'model' ||
+                    component.type === 'script' ||
+                    component.type === 'audioSource') &&
+                component.asset
+            ) {
                 collect(component.asset)
             }
         }
@@ -95,8 +100,10 @@ export function validatePrefab(document: IPrefabDocument): IPrefabDocument {
     for (const node of document.nodes) {
         for (const component of node.components) {
             if (
-                (component.type === 'model' || component.type === 'script') &&
-                !document.assets[component.asset]
+                (component.type === 'model' ||
+                    component.type === 'script' ||
+                    (component.type === 'audioSource' && component.asset)) &&
+                !document.assets[component.asset!]
             ) {
                 throw new Error(
                     `Prefab node '${node.name}' references missing asset '${component.asset}'`
@@ -158,7 +165,12 @@ function remapComponent(
     assetIds: Map<string, string>
 ): TComponentJson {
     const copy = structuredClone(component)
-    if (copy.type === 'model' || copy.type === 'script') {
+    if (
+        (copy.type === 'model' ||
+            copy.type === 'script' ||
+            copy.type === 'audioSource') &&
+        copy.asset
+    ) {
         copy.asset = assetIds.get(copy.asset) ?? copy.asset
     }
     if (copy.type === 'script' && copy.properties) {

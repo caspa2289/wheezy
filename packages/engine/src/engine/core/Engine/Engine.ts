@@ -1,9 +1,16 @@
-import { type IScene, type IEngine, type IRenderer } from '../../types'
+import {
+    type IScene,
+    type IEngine,
+    type IRenderer,
+    type IAudioManager,
+} from '../../types'
 import { Renderer } from '../Renderer'
 import { Profiler } from '../Profiler'
 import { setSceneGlobal } from '../globals'
+import { AudioManager } from '../audio'
 
 export class Engine implements IEngine {
+    readonly audio: IAudioManager = new AudioManager()
     #renderer!: IRenderer
 
     #prevFrameTime: number = 0
@@ -18,6 +25,10 @@ export class Engine implements IEngine {
         Profiler.start()
     }
 
+    public initAudio() {
+        this.audio.init()
+    }
+
     get renderer() {
         return this.#renderer
     }
@@ -27,7 +38,12 @@ export class Engine implements IEngine {
     }
 
     set scene(scene: IScene | undefined) {
+        if (this.#scene === scene) {
+            return
+        }
+        this.#scene?.audio.deactivate()
         this.#scene = scene
+        scene?.audio.activate()
         setSceneGlobal(scene)
     }
 

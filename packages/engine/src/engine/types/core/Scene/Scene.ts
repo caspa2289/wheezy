@@ -14,6 +14,7 @@ import { type ITextureStorage } from '../TextureStorage'
 import { type IAnimationSystem } from '../animation'
 import { type IPhysicsSystem } from '../physics'
 import { type IScriptSystem } from '../scripting'
+import { type IAudioSystem } from '../audio'
 import { type ISkin } from '../Mesh'
 
 export interface ISceneUploadModelProps {
@@ -41,6 +42,8 @@ export interface IScene {
     physics: IPhysicsSystem
     /** attached gameplay scripts — updated before animation and physics */
     scripts: IScriptSystem
+    /** spatial audio director — synchronized after animation and physics */
+    audio: IAudioSystem
     /**
      * Per-frame gizmo sync hooks, run by the renderer after light world poses
      * resolve and before the traversal (attach/detach/re-pose takes effect
@@ -70,7 +73,7 @@ export interface IScene {
     /**
      * full scene teardown: destroys every GameObject, releases the scene's
      * GPU/storage resources (mesh buffers, textures, bitmaps, skinning
-     * slots) and disposes the physics world and animation registry. The
+     * slots) and disposes physics, animation, scripting and audio. The
      * scene must not be the active `engine.scene` while disposing.
      */
     dispose: () => void

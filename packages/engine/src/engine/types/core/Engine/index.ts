@@ -1,9 +1,11 @@
 import { type IRenderer } from '../Renderer'
 import { type IScene } from '../Scene'
+import { type IAudioManager } from '../audio'
 
 export interface IEngine {
     scene?: IScene
     renderer: IRenderer
+    audio: IAudioManager
 
     render: (time?: number) => void
 }

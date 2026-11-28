@@ -58,8 +58,18 @@ export interface IScriptAssetJson {
     path: string
 }
 
+export interface IAudioAssetJson {
+    kind: 'audio'
+    /** project-relative audio file path */
+    path: string
+}
+
 export type TAssetJson =
-    IGlbAssetJson | ICubemapAssetJson | IClipAssetJson | IScriptAssetJson
+    | IGlbAssetJson
+    | ICubemapAssetJson
+    | IClipAssetJson
+    | IScriptAssetJson
+    | IAudioAssetJson
 
 export interface IEnvironmentJson {
     /** null/absent = the renderer's default skybox */
@@ -175,6 +185,32 @@ export interface IScriptComponentJson {
     properties?: Record<string, TScriptPropertyValue>
 }
 
+export interface IAudioListenerComponentJson {
+    type: 'audioListener'
+    enabled?: boolean
+}
+
+export interface IAudioSourceComponentJson {
+    type: 'audioSource'
+    /** optional id of an `audio` entry in `assets`; assignable in the inspector */
+    asset?: string
+    enabled?: boolean
+    playOnAwake?: boolean
+    spatial?: boolean
+    loop?: boolean
+    volume?: number
+    muted?: boolean
+    playbackRate?: number
+    panningModel?: 'equalpower' | 'HRTF'
+    distanceModel?: 'inverse' | 'linear' | 'exponential'
+    refDistance?: number
+    maxDistance?: number
+    rolloffFactor?: number
+    coneInnerAngle?: number
+    coneOuterAngle?: number
+    coneOuterGain?: number
+}
+
 export type TComponentJson =
     | IModelComponentJson
     | IPrimitiveComponentJson
@@ -187,6 +223,8 @@ export type TComponentJson =
     | IAnimatorComponentJson
     | ICharacterControllerComponentJson
     | IScriptComponentJson
+    | IAudioListenerComponentJson
+    | IAudioSourceComponentJson
 
 export interface IDocumentNode {
     /** document-stable uuid (never reused; survives save/load) */
