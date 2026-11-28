@@ -16,10 +16,14 @@ import {
     type IColliderComponentJson,
     type TColliderShapeJson,
     type TComponentJson,
+    type TSkyboxFace,
+    type TSkyboxJson,
 } from '../../runtime'
 import { type TComponentTarget } from '../commands/operations'
 import { computeNodeAabb } from '../picking/PickProxies'
 import { SCENE_SELECTION } from './hierarchy'
+import { icon, type EditorIcon } from './icons'
+import { positionMenu } from './menu'
 
 /**
  * Inspector panel: property grids generated from the engine's
@@ -50,6 +54,8 @@ export interface IInspectorHandlers {
         sourceIndex: number,
         assetId: string | null
     ) => void
+    setSkybox: (skybox: TSkyboxJson | null) => Promise<void>
+    uploadSkyboxFace: (face: TSkyboxFace) => Promise<void>
     openScript: (assetId: string) => void
 }
 
@@ -70,6 +76,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 export class InspectorPanel {
     #container: HTMLElement
+    #actions: HTMLElement
     #handlers: IInspectorHandlers
     #menu?: HTMLElement
     #menuAnchor?: HTMLElement
@@ -83,11 +90,14 @@ export class InspectorPanel {
 
     constructor(container: HTMLElement, handlers: IInspectorHandlers) {
         this.#container = container
+        this.#actions = container.ownerDocument.getElementById(
+            'editor-inspector-actions'
+        )!
         this.#handlers = handlers
         // close on an outside press — but NOT on presses inside the menu or
         // on its anchor: pointerdown fires before click, so closing on those
         // would strip the menu before the item's click handler can run
-        document.addEventListener('pointerdown', (evt) => {
+        this.#container.ownerDocument.addEventListener('pointerdown', (evt) => {
             if (!this.#menu) {
                 return
             }
@@ -106,6 +116,7 @@ export class InspectorPanel {
         this.#closeMenu()
         this.#stopPreview()
         this.#container.replaceChildren()
+        this.#actions.replaceChildren()
         if (!nodeId) {
             this.#container.append(el('div', '(nothing selected)', 'ed-dim'))
             return
@@ -123,13 +134,29 @@ export class InspectorPanel {
         const transform = gameObject.getComponent(EntityTypes.transform)
         if (transform) {
             this.#container.append(
-                this.#buildCard(nodeId, 'Transform', transform.describe())
+                this.#buildCard(
+                    nodeId,
+                    'Transform',
+                    transform.describe(),
+                    undefined,
+                    undefined,
+                    undefined,
+                    'transform'
+                )
             )
         }
 
         if (gameObject instanceof PerspectiveCamera) {
             this.#container.append(
-                this.#buildCard(nodeId, 'Camera', gameObject.describe())
+                this.#buildCard(
+                    nodeId,
+                    'Camera',
+                    gameObject.describe(),
+                    undefined,
+                    undefined,
+                    undefined,
+                    'camera'
+                )
             )
         }
 
@@ -188,7 +215,9 @@ export class InspectorPanel {
                               this.#handlers.removeComponent(nodeId, {
                                   kind: 'primitive',
                               })
-                        : undefined
+                        : undefined,
+                    undefined,
+                    'model'
                 )
             )
         })
@@ -209,7 +238,9 @@ export class InspectorPanel {
                         this.#handlers.removeComponent(nodeId, {
                             kind: 'light',
                             index: lightIndex,
-                        })
+                        }),
+                    undefined,
+                    'light'
                 )
             )
         })
@@ -225,7 +256,9 @@ export class InspectorPanel {
                     () =>
                         this.#handlers.removeComponent(nodeId, {
                             kind: 'audioListener',
-                        })
+                        }),
+                    undefined,
+                    'audio'
                 )
             )
         }
@@ -274,7 +307,9 @@ export class InspectorPanel {
                         this.#handlers.removeComponent(nodeId, {
                             kind: 'audioSource',
                             index: sourceIndex,
-                        })
+                        }),
+                    undefined,
+                    'audio'
                 )
             )
         })
@@ -290,7 +325,9 @@ export class InspectorPanel {
                     () =>
                         this.#handlers.removeComponent(nodeId, {
                             kind: 'rigidBody',
-                        })
+                        }),
+                    undefined,
+                    'rigid-body'
                 )
             )
         }
@@ -309,7 +346,9 @@ export class InspectorPanel {
                         this.#handlers.removeComponent(nodeId, {
                             kind: 'collider',
                             index,
-                        })
+                        }),
+                    undefined,
+                    'collider'
                 )
             )
         })
@@ -358,22 +397,24 @@ export class InspectorPanel {
                         }),
                     script.asset
                         ? () => this.#handlers.openScript(script.asset!)
-                        : undefined
+                        : undefined,
+                    'script'
                 )
             )
         })
 
-        this.#container.append(
+        this.#actions.append(
             this.#buildAddComponent(nodeId, gameObject, scene, bindings)
         )
         void scene
     }
 
     /** the Scene pseudo-node's inspector: the document environment block */
-    showScene() {
+    showScene(bindings: DocumentBindings) {
         this.#closeMenu()
         this.#stopPreview()
         this.#container.replaceChildren()
+        this.#actions.replaceChildren()
         const card = el('div', undefined, 'ed-card')
         card.append(el('div', 'Scene', 'ed-card-title'))
         const row = el('div', undefined, 'ed-field')
@@ -446,6 +487,179 @@ export class InspectorPanel {
                     )
             )
         )
+        this.#container.append(this.#buildSkyboxCard(bindings))
+    }
+
+    #buildSkyboxCard(bindings: DocumentBindings): HTMLElement {
+        const card = el('div', undefined, 'ed-card')
+        const title = el('div', undefined, 'ed-card-title')
+        const label = el('span', 'Skybox', 'ed-card-label')
+        label.prepend(icon('view'))
+        title.append(label)
+        card.append(title)
+
+        const current = bindings.skybox
+        const mode = current ? (current.mode ?? 'cubemap') : 'color'
+        const apply = (skybox: TSkyboxJson | null) => {
+            void this.#handlers
+                .setSkybox(skybox)
+                .catch(() => {})
+                .finally(() => this.showScene(bindings))
+        }
+        const modeSchema: IPropertySchema = {
+            key: 'skyboxMode',
+            label: 'Mode',
+            kind: 'select',
+            options: ['color', 'gradient', 'cubemap'],
+            get: () => mode,
+        }
+        card.append(
+            this.#buildField(
+                SCENE_SELECTION,
+                'Skybox',
+                modeSchema,
+                (_schema, value) => {
+                    if (value === 'color') {
+                        apply({
+                            mode: 'color',
+                            color:
+                                current?.mode === 'color'
+                                    ? current.color
+                                    : [0.3, 0.3, 0.3],
+                        })
+                    } else if (value === 'gradient') {
+                        apply({
+                            mode: 'gradient',
+                            topColor:
+                                current?.mode === 'gradient'
+                                    ? current.topColor
+                                    : [0.2, 0.4, 0.8],
+                            bottomColor:
+                                current?.mode === 'gradient'
+                                    ? current.bottomColor
+                                    : [0.8, 0.6, 0.4],
+                        })
+                    } else {
+                        const firstAsset = [...bindings.assets].find(
+                            ([, asset]) => asset.kind === 'cubemap'
+                        )?.[0]
+                        apply({
+                            mode: 'cubemap',
+                            asset:
+                                current?.mode === 'cubemap'
+                                    ? current.asset
+                                    : firstAsset,
+                        })
+                    }
+                }
+            )
+        )
+
+        if (mode === 'color') {
+            const color: [number, number, number] =
+                current?.mode === 'color' ? current.color : [0.3, 0.3, 0.3]
+            card.append(
+                this.#skyboxColorField('Color', color, (value) =>
+                    apply({ mode: 'color', color: value })
+                )
+            )
+        } else if (mode === 'gradient') {
+            const topColor: [number, number, number] =
+                current?.mode === 'gradient'
+                    ? current.topColor
+                    : [0.2, 0.4, 0.8]
+            const bottomColor: [number, number, number] =
+                current?.mode === 'gradient'
+                    ? current.bottomColor
+                    : [0.8, 0.6, 0.4]
+            card.append(
+                this.#skyboxColorField('Top', topColor, (value) =>
+                    apply({
+                        mode: 'gradient',
+                        topColor: value,
+                        bottomColor,
+                    })
+                ),
+                this.#skyboxColorField('Bottom', bottomColor, (value) =>
+                    apply({
+                        mode: 'gradient',
+                        topColor,
+                        bottomColor: value,
+                    })
+                )
+            )
+        } else {
+            const assetIds = [...bindings.assets]
+                .filter(([, asset]) => asset.kind === 'cubemap')
+                .map(([assetId]) => assetId)
+            const assetSchema: IPropertySchema = {
+                key: 'skyboxAsset',
+                label: 'Cubemap',
+                kind: 'select',
+                options: ['', ...assetIds],
+                get: () =>
+                    current?.mode === 'cubemap' ? (current.asset ?? '') : '',
+            }
+            card.append(
+                this.#buildField(
+                    SCENE_SELECTION,
+                    'Skybox',
+                    assetSchema,
+                    (_schema, value) =>
+                        apply({
+                            mode: 'cubemap',
+                            asset: value ? String(value) : undefined,
+                        })
+                )
+            )
+            const uploadRow = el('div', undefined, 'ed-field')
+            uploadRow.append(el('label', 'Upload'))
+            const faces = el('div', undefined, 'ed-skybox-faces')
+            for (const face of ['px', 'nx', 'py', 'ny', 'pz', 'nz'] as const) {
+                const upload = el('button', face, 'ed-btn')
+                upload.title = `Upload ${face} cubemap face`
+                upload.addEventListener('click', () => {
+                    void this.#handlers
+                        .uploadSkyboxFace(face)
+                        .catch(() => {})
+                        .finally(() => this.showScene(bindings))
+                })
+                faces.append(upload)
+            }
+            uploadRow.append(faces)
+            card.append(uploadRow)
+        }
+        return card
+    }
+
+    #skyboxColorField(
+        label: string,
+        value: ArrayLike<number>,
+        onChange: (value: [number, number, number]) => void
+    ): HTMLElement {
+        const row = el('div', undefined, 'ed-field')
+        row.append(el('label', label))
+        const input = document.createElement('input')
+        input.type = 'color'
+        input.className = 'ed-color-input'
+        input.value = `#${[0, 1, 2]
+            .map((channel) =>
+                Math.round(Math.min(1, Math.max(0, value[channel] ?? 0)) * 255)
+                    .toString(16)
+                    .padStart(2, '0')
+            )
+            .join('')}`
+        input.addEventListener('change', () => {
+            const hex = input.value.slice(1)
+            onChange(
+                [0, 2, 4].map(
+                    (offset) =>
+                        Number.parseInt(hex.slice(offset, offset + 2), 16) / 255
+                ) as [number, number, number]
+            )
+        })
+        row.append(input)
+        return row
     }
 
     #buildHeader(
@@ -487,11 +701,16 @@ export class InspectorPanel {
         schemas: IPropertySchema[],
         commit?: (schema: IPropertySchema, value: TPropertyValue) => void,
         onRemove?: () => void,
-        onOpen?: () => void
+        onOpen?: () => void,
+        iconName?: EditorIcon
     ): HTMLElement {
         const card = el('div', undefined, 'ed-card')
         const titleRow = el('div', undefined, 'ed-card-title')
-        titleRow.append(el('span', title))
+        const label = el('span', title, 'ed-card-label')
+        if (iconName) {
+            label.prepend(icon(iconName))
+        }
+        titleRow.append(label)
         if (onOpen) {
             const open = el('button', 'Open in IDE', 'ed-btn')
             open.title = `open the source file for ${title}`
@@ -926,29 +1145,38 @@ export class InspectorPanel {
         setting: IAnimatorComponentJson | undefined
     ): HTMLElement {
         const card = el('div', undefined, 'ed-card')
-        card.append(el('div', 'Animation', 'ed-card-title'))
+        const title = el('div', undefined, 'ed-card-title')
+        const label = el('span', 'Animation', 'ed-card-label')
+        label.prepend(icon('animation'))
+        title.append(label)
+        card.append(title)
 
         const getSetting = () =>
             bindings.settingOf(gameObject.id, 'animator') as
                 IAnimatorComponentJson | undefined
         const updateSetting = (patch: Partial<IAnimatorComponentJson>) => {
-            const current = getSetting()
-            if (current) {
-                bindings.setSetting(gameObject.id, { ...current, ...patch })
+            const current: IAnimatorComponentJson = getSetting() ?? {
+                type: 'animator',
+                loop: true,
+                speed: 1,
             }
+            bindings.setSetting(gameObject.id, { ...current, ...patch })
         }
         const replay = () => {
-            const current = getSetting()
-            // fall back to the model's first clip when none is configured
-            const clip =
-                current?.defaultClip ?? [...(animator?.clips.keys() ?? [])][0]
-            if (animator && clip) {
-                animator.play(clip, {
-                    loop: current?.loop ?? true,
-                    speed: current?.speed ?? 1,
-                    fade: current?.fade,
-                })
+            if (!animator) {
+                return
             }
+            const current = getSetting()
+            if (!current?.defaultClip) {
+                this.#stopPreview()
+                animator.stop()
+                return
+            }
+            animator.play(current.defaultClip, {
+                loop: current.loop ?? true,
+                speed: current.speed ?? 1,
+                fade: current.fade,
+            })
         }
 
         if (animator) {
@@ -959,10 +1187,12 @@ export class InspectorPanel {
                 key: 'defaultClip',
                 label: 'Default clip',
                 kind: 'select',
-                options: [...animator.clips.keys()],
+                options: ['', ...animator.clips.keys()],
                 get: () => getSetting()?.defaultClip ?? '',
                 set: (value) => {
-                    updateSetting({ defaultClip: value as string })
+                    updateSetting({
+                        defaultClip: (value as string) || undefined,
+                    })
                     replay()
                 },
             }
@@ -1005,6 +1235,11 @@ export class InspectorPanel {
             const controls = el('div', undefined, 'ed-field')
             const play = el('button', 'Play', 'ed-btn')
             play.addEventListener('click', () => {
+                if (!getSetting()?.defaultClip) {
+                    this.#stopPreview()
+                    animator.stop()
+                    return
+                }
                 // Animator.play() does NOT clear the paused flag — resume
                 // first, and only (re)start a clip when nothing contributes
                 animator.resume()
@@ -1059,14 +1294,12 @@ export class InspectorPanel {
         scene: IScene,
         bindings: DocumentBindings
     ): HTMLElement {
-        const card = el('div', undefined, 'ed-card')
         const button = el('button', '+ Add Component', 'ed-btn')
         button.addEventListener('click', (evt) => {
             evt.stopPropagation()
             this.#toggleMenu(button, nodeId, gameObject, scene, bindings)
         })
-        card.append(button)
-        return card
+        return button
     }
 
     /**
@@ -1258,11 +1491,7 @@ export class InspectorPanel {
             }
         }
 
-        const rect = anchor.getBoundingClientRect()
-        menu.style.position = 'fixed'
-        menu.style.left = `${Math.max(8, rect.right - 200)}px`
-        menu.style.top = `${rect.bottom + 2}px`
-        document.body.append(menu)
+        positionMenu(menu, anchor, 200)
         this.#menu = menu
     }
 

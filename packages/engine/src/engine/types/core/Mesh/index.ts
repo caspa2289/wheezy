@@ -21,6 +21,8 @@ export interface IMaterialTexture {
 
 export interface IMaterial {
     name?: string
+    /** stable source-asset material id, used by scene serialization */
+    sourceId?: string
 
     baseColorTexture: IMaterialTexture
     metallicRoughnessTexture: IMaterialTexture

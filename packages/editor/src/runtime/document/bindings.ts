@@ -6,7 +6,7 @@ import {
 } from '@wheezy/engine'
 import { type CharacterController } from '../gameplay/CharacterController'
 import { ScriptLibrary } from '../scripting/ScriptLibrary'
-import { type TAssetJson, type TComponentJson } from './types'
+import { type TAssetJson, type TComponentJson, type TSkyboxJson } from './types'
 
 /**
  * Live-scene ↔ document bookkeeping. The document is derived from the live
@@ -35,7 +35,7 @@ export class DocumentBindings {
      */
     readonly glbCache: Map<string, IModelPreloadData>
     readonly scriptLibrary: ScriptLibrary
-    skyboxAssetId?: string
+    skybox: TSkyboxJson | null = null
     documentName = 'untitled'
 
     constructor(

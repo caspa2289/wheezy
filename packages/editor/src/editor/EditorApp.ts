@@ -2,6 +2,7 @@ import { engine, Profiler } from '@wheezy/engine'
 import { mat4, vec3 } from 'wgpu-matrix'
 import {
     applyDocument,
+    applySkybox,
     createPrefabDocument,
     type DocumentBindings,
     type IPrefabDocument,
@@ -12,6 +13,8 @@ import {
     serializeScene,
     type TComponentJson,
     type TPrimitiveKind,
+    type TSkyboxFace,
+    type TSkyboxJson,
     validatePrefab,
 } from '../runtime'
 import { CommandStack } from './commands/CommandStack'
@@ -124,6 +127,7 @@ export class EditorApp {
             onExport: () => {
                 void this.exportScene()
             },
+            onStatus: (message) => this.#updateStatus(message, true),
             onImportModel: () => this.#assets.importModel(),
             onImportScript: () => this.#assets.importScript(),
             onImportAudio: () => this.#assets.importAudio(),
@@ -339,6 +343,8 @@ export class EditorApp {
                         )
                     )
                 },
+                setSkybox: (skybox) => this.setSkybox(skybox),
+                uploadSkyboxFace: (face) => this.uploadSkyboxFace(face),
                 openScript: (assetId) => {
                     void this.openScript(assetId)
                 },
@@ -596,6 +602,108 @@ export class EditorApp {
         })
     }
 
+    async setSkybox(skybox: TSkyboxJson | null): Promise<void> {
+        try {
+            await applySkybox(skybox, this.scene.bindings, ASSET_BASE)
+            this.#updateStatus('skybox updated', true)
+        } catch (error) {
+            console.error('wheezy editor: skybox update failed', error)
+            this.#updateStatus(`skybox update FAILED (${String(error)})`, true)
+            throw error
+        }
+    }
+
+    async uploadSkyboxFace(face: TSkyboxFace): Promise<void> {
+        const input = document.createElement('input')
+        input.type = 'file'
+        input.accept = 'image/*'
+        input.style.display = 'none'
+        document.body.append(input)
+        const selection = new Promise<File | null>((resolve) => {
+            input.addEventListener(
+                'change',
+                () => resolve(input.files?.[0] ?? null),
+                { once: true }
+            )
+            input.addEventListener('cancel', () => resolve(null), {
+                once: true,
+            })
+        })
+        input.click()
+        const file = await selection
+        input.remove()
+        if (!file) {
+            return
+        }
+        const format = file.name.split('.').pop()?.toLowerCase() ?? ''
+        if (!/^[a-z0-9]+$/.test(format)) {
+            this.#updateStatus('skybox image needs a file extension', true)
+            return
+        }
+
+        const current = this.scene.bindings.skybox
+        const currentAssetId =
+            current?.mode === 'cubemap' ? current.asset : undefined
+        const currentAsset = currentAssetId
+            ? this.scene.bindings.assets.get(currentAssetId)
+            : undefined
+        const cubemap =
+            currentAsset?.kind === 'cubemap' ? currentAsset : undefined
+        if (cubemap && cubemap.format !== format) {
+            this.#updateStatus(
+                `use .${cubemap.format} for every cubemap face`,
+                true
+            )
+            return
+        }
+
+        const assetId =
+            currentAssetId ??
+            `${this.scene.bindings.documentName || 'scene'}-skybox`
+        const directory =
+            this.scene.bindings.documentName
+                .toLowerCase()
+                .replace(/[^a-z0-9_-]+/g, '-') || 'scene'
+        const basePath =
+            cubemap?.basePath ?? `assets/skyboxes/${directory}/skybox`
+        const relative = `${basePath}_${face}.${format}`
+        const encodedPath = relative
+            .split('/')
+            .map(encodeURIComponent)
+            .join('/')
+        try {
+            const response = await fetch(`/project/${encodedPath}`, {
+                method: 'PUT',
+                body: await file.arrayBuffer(),
+            })
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`)
+            }
+            this.scene.bindings.assets.set(assetId, {
+                kind: 'cubemap',
+                basePath,
+                format,
+            })
+            const faces = ['px', 'nx', 'py', 'ny', 'pz', 'nz'] as const
+            const availability = await Promise.all(
+                faces.map(async (name) => {
+                    const response = await fetch(
+                        `/project/${basePath}_${name}.${format}`,
+                        { method: 'HEAD' }
+                    )
+                    return response.ok
+                })
+            )
+            if (availability.every(Boolean)) {
+                await this.setSkybox({ mode: 'cubemap', asset: assetId })
+            }
+            this.#updateStatus(`uploaded ${face} skybox face`, true)
+        } catch (error) {
+            console.error('wheezy editor: skybox face upload failed', error)
+            this.#updateStatus(`skybox upload FAILED (${String(error)})`, true)
+        }
+    }
+
     /** writes the serialized document to `project/scenes/<name>.wheezy.json` */
     async save(): Promise<boolean> {
         if (this.#mode !== 'edit') {
@@ -668,7 +776,7 @@ export class EditorApp {
             this.#hierarchy.setSelected(SCENE_SELECTION)
             this.#selectionBox.hide()
             this.#gizmo.hide()
-            this.#inspector.showScene()
+            this.#inspector.showScene(this.scene.bindings)
             this.#updateStatus()
             return
         }
@@ -835,7 +943,13 @@ export class EditorApp {
             if (!this.#registerDroppedAsset(asset)) {
                 return null
             }
-            return this.#create('model', asset.assetId, parentNodeId, position)
+            const screenDrop = clientX !== undefined && clientY !== undefined
+            return this.#create(
+                'model',
+                asset.assetId,
+                screenDrop ? null : parentNodeId,
+                position
+            )
         }
         if (asset.kind === 'audio') {
             if (!parentNodeId) {
@@ -1324,7 +1438,7 @@ export class EditorApp {
         }
         this.#hierarchy.refresh(this.scene, this.scene.bindings)
         if (this.#selection === SCENE_SELECTION) {
-            this.#inspector.showScene()
+            this.#inspector.showScene(this.scene.bindings)
         } else if (
             this.#selection &&
             this.scene.bindings.gameObjectByNodeId(this.#selection)

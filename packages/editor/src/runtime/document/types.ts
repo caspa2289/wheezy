@@ -71,18 +71,33 @@ export type TAssetJson =
     | IScriptAssetJson
     | IAudioAssetJson
 
+export type TSkyboxMode = 'color' | 'gradient' | 'cubemap'
+export type TSkyboxFace = 'px' | 'nx' | 'py' | 'ny' | 'pz' | 'nz'
+export type TSkyboxJson =
+    | { mode: 'color'; color: TVec3Json }
+    | { mode: 'gradient'; topColor: TVec3Json; bottomColor: TVec3Json }
+    | { mode?: 'cubemap'; asset?: string }
+
 export interface IEnvironmentJson {
     /** null/absent = the renderer's default skybox */
-    skybox?: { asset: string } | null
+    skybox?: TSkyboxJson | null
     ambient?: { color: TVec3Json; intensity: number }
     exposure?: number
     antiAliasing?: 'fxaa' | 'none'
+}
+
+export interface IMaterialOverrideJson {
+    baseColor: TVec3Json
+    metallic: number
+    roughness: number
 }
 
 export interface IModelComponentJson {
     type: 'model'
     /** id of a `glb` entry in `assets` */
     asset: string
+    /** editable factors keyed by the glTF material id */
+    materials?: Record<string, IMaterialOverrideJson>
 }
 
 export type TPrimitiveKind = 'cube' | 'sphere' | 'plane' | 'capsule'
@@ -94,6 +109,7 @@ export type TPrimitiveKind = 'cube' | 'sphere' | 'plane' | 'capsule'
 export interface IPrimitiveComponentJson {
     type: 'primitive'
     kind: TPrimitiveKind
+    material?: IMaterialOverrideJson
 }
 
 export interface IDirectionalLightComponentJson {

@@ -69,7 +69,7 @@ function collect(
         name: gameObject.name,
         parent: parentDocId,
         transform: { matrix: Array.from(gameObject.transform.matrix) },
-        components: serializeComponents(gameObject, bindings),
+        components: serializeComponents(gameObject, bindings, scene),
     })
     const path = scene.objectManager.getObjectPath(gameObject)
     const content = path
@@ -112,9 +112,7 @@ export function serializeScene(
         },
         assets: Object.fromEntries(bindings.assets),
         environment: {
-            skybox: bindings.skyboxAssetId
-                ? { asset: bindings.skyboxAssetId }
-                : null,
+            skybox: bindings.skybox ? structuredClone(bindings.skybox) : null,
             ambient: {
                 color: ambientColor,
                 intensity: renderer.ambientLightIntensity,

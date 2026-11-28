@@ -1,21 +1,20 @@
-import { Scene } from '@wheezy/engine'
+import { renderer, Scene } from '@wheezy/engine'
 import { applyDocument, type IApplyOptions } from './document/apply'
 import { DocumentBindings } from './document/bindings'
 import { type ISceneDocument } from './document/types'
 import { type IModelPreloadData } from '@wheezy/engine'
 import { type ScriptLibrary } from './scripting/ScriptLibrary'
+import { FPSController } from './gameplay/FPSController'
 
 /**
  * The scene `loadScene` builds a document into — what play mode and exported
- * standalone apps run. `onRender` is a no-op (the base Scene THROWS when it
- * is not overridden); gameplay code drives its own per-frame logic through
- * the document's characterController nodes and their controllers, reachable
- * via `bindings.controllerOf(gameObjectId)`. No gizmo hooks are registered
- * (the Scene base registers none), so the play/exported view looks exactly
- * like the game.
+ * standalone apps run. Document character controllers get their default FPS
+ * input drivers here, mirroring exported projects. No gizmo hooks are
+ * registered, so play mode contains only game content.
  */
 export class RuntimeScene extends Scene {
     readonly bindings: DocumentBindings
+    #drivers: FPSController[] = []
 
     constructor(
         glbCache?: Map<string, IModelPreloadData>,
@@ -25,9 +24,43 @@ export class RuntimeScene extends Scene {
         this.bindings = new DocumentBindings(glbCache, scriptLibrary)
     }
 
-    override onRender(_dt: number) {
-        // gameplay controllers are driven by their consumers; nothing to do
-        // per frame at the scene level
+    attachDefaultControllers(document: ISceneDocument) {
+        for (const node of document.nodes) {
+            if (
+                !node.components.some(
+                    (component) => component.type === 'characterController'
+                )
+            ) {
+                continue
+            }
+            const gameObject = this.bindings.gameObjectByNodeId(node.id)
+            const character = gameObject
+                ? this.bindings.controllerOf(gameObject.id)
+                : undefined
+            if (gameObject && character) {
+                this.#drivers.push(
+                    new FPSController({
+                        canvas: renderer.context.canvas as HTMLCanvasElement,
+                        gameObject,
+                        character,
+                    })
+                )
+            }
+        }
+    }
+
+    override onRender(dt: number) {
+        for (const driver of this.#drivers) {
+            driver.update(dt)
+        }
+    }
+
+    override dispose() {
+        for (const driver of this.#drivers) {
+            driver.destroy()
+        }
+        this.#drivers.length = 0
+        super.dispose()
     }
 }
 
@@ -62,5 +95,6 @@ export async function loadScene(
     if (activeCamera) {
         scene.camera = activeCamera
     }
+    scene.attachDefaultControllers(document)
     return scene
 }

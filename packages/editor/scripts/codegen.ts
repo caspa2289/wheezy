@@ -180,21 +180,36 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
             )
         }
         if (environment.skybox) {
-            const asset = document.assets?.[environment.skybox.asset]
-            if (asset && asset.kind === 'cubemap') {
-                engineImports.add('type TSkyboxBitmaps')
+            const skybox = environment.skybox
+            if (skybox.mode === 'color') {
+                engineImports.add('createSolidSkybox')
+                useVec3()
                 environmentLines.push(
-                    `    const skyboxFaces = await Promise.all(`,
-                    `        ${JSON.stringify(CUBEMAP_FACES)}.map(async (face) => {`,
-                    `            const response = await fetch(\`./static/${asset.basePath}_\${face}.${asset.format}\`)`,
-                    `            if (!response.ok) {`,
-                    `                throw new Error(\`skybox face load failed (HTTP \${response.status})\`)`,
-                    `            }`,
-                    `            return createImageBitmap(await response.blob())`,
-                    `        })`,
-                    `    )`,
-                    `    renderer.setSkyBoxTexture(skyboxFaces as TSkyboxBitmaps)`
+                    `    renderer.setSkyBoxTexture(await createSolidSkybox(vec3.create(${skybox.color.map(num).join(', ')})))`
                 )
+            } else if (skybox.mode === 'gradient') {
+                engineImports.add('createGradientSkybox')
+                useVec3()
+                environmentLines.push(
+                    `    renderer.setSkyBoxTexture(await createGradientSkybox(vec3.create(${skybox.topColor.map(num).join(', ')}), vec3.create(${skybox.bottomColor.map(num).join(', ')})))`
+                )
+            } else if (skybox.asset) {
+                const asset = document.assets?.[skybox.asset]
+                if (asset && asset.kind === 'cubemap') {
+                    engineImports.add('type TSkyboxBitmaps')
+                    environmentLines.push(
+                        `    const skyboxFaces = await Promise.all(`,
+                        `        ${JSON.stringify(CUBEMAP_FACES)}.map(async (face) => {`,
+                        `            const response = await fetch(\`./static/${asset.basePath}_\${face}.\${asset.format}\`)`,
+                        `            if (!response.ok) {`,
+                        `                throw new Error(\`skybox face load failed (HTTP \${response.status})\`)`,
+                        `            }`,
+                        `            return createImageBitmap(await response.blob())`,
+                        `        })`,
+                        `    )`,
+                        `    renderer.setSkyBoxTexture(skyboxFaces as TSkyboxBitmaps)`
+                    )
+                }
             }
         }
     }
@@ -266,9 +281,26 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
         switch (component.type) {
             case 'primitive': {
                 needsPrimitives = true
-                nodeBody(
-                    `createPrimitiveMesh(${varName}, scene, '${(component as IPrimitiveComponentJson).kind}')`
-                )
+                const json = component as IPrimitiveComponentJson
+                if (json.material) {
+                    const meshVar = `${varName}Mesh`
+                    nodeBody(
+                        `const ${meshVar} = createPrimitiveMesh(${varName}, scene, '${json.kind}')`
+                    )
+                    nodeBody(
+                        `${meshVar}.material.baseColorFactor = new Float32Array([${num(json.material.baseColor[0])}, ${num(json.material.baseColor[1])}, ${num(json.material.baseColor[2])}, 1])`
+                    )
+                    nodeBody(
+                        `${meshVar}.material.metallicFactor = ${num(json.material.metallic)}`
+                    )
+                    nodeBody(
+                        `${meshVar}.material.roughnessFactor = ${num(json.material.roughness)}`
+                    )
+                } else {
+                    nodeBody(
+                        `createPrimitiveMesh(${varName}, scene, '${json.kind}')`
+                    )
+                }
                 break
             }
             case 'model': {
@@ -304,6 +336,29 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
                         )
                     }
                     nodeBody(`}`)
+                }
+                if (json.materials) {
+                    for (const [materialId, override] of Object.entries(
+                        json.materials
+                    )) {
+                        nodeBody(`{`)
+                        nodeBody(
+                            `    const material = ${dataVar}.materials.get(${str(materialId)}) ?? {}`
+                        )
+                        nodeBody(
+                            `    material.baseColorFactor = new Float32Array([${num(override.baseColor[0])}, ${num(override.baseColor[1])}, ${num(override.baseColor[2])}, 1])`
+                        )
+                        nodeBody(
+                            `    material.metallicFactor = ${num(override.metallic)}`
+                        )
+                        nodeBody(
+                            `    material.roughnessFactor = ${num(override.roughness)}`
+                        )
+                        nodeBody(
+                            `    ${dataVar}.materials.set(${str(materialId)}, material)`
+                        )
+                        nodeBody(`}`)
+                    }
                 }
                 nodeBody(
                     `const ${rootVar} = await scene.uploadModel({ modelData: ${dataVar} })`

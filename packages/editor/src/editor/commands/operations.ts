@@ -455,7 +455,11 @@ export function removeComponentCommand(
     let restore: TComponentJson[] | undefined
     const lightTypes = new Set(['directionalLight', 'pointLight', 'spotLight'])
     const captureJsons = (gameObject: IGameObject): TComponentJson[] => {
-        const serialized = serializeComponents(gameObject, ctx.bindings)
+        const serialized = serializeComponents(
+            gameObject,
+            ctx.bindings,
+            ctx.scene
+        )
         switch (target.kind) {
             case 'rigidBody':
                 return serialized.filter(

@@ -1,6 +1,8 @@
 import { type TEditorMode } from '../EditorApp'
 import { type TGizmoSpace, type TTransformTool } from '../gizmos/TransformGizmo'
 import { icon, type EditorIcon } from './icons'
+import { positionMenu } from './menu'
+import { PanelLayoutController, type PanelName } from './panels'
 
 export interface EditorUi {
     setMode: (mode: TEditorMode) => void
@@ -33,6 +35,7 @@ export interface EditorUiHandlers {
     onToggleCameraGizmos: () => void
     onToggleAudioGizmos: () => void
     onToggleGizmoSpace: () => void
+    onStatus: (message: string) => void
 }
 
 interface IDropdownItem {
@@ -43,8 +46,6 @@ interface IDropdownItem {
 }
 
 type DropdownEntry = IDropdownItem | 'separator'
-type PanelName = 'hierarchy' | 'assets' | 'inspector'
-
 function el<K extends keyof HTMLElementTagNameMap>(
     tag: K,
     text?: string,
@@ -102,17 +103,18 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
     const tools = mustGet('editor-tools')
     const inspectorBody = mustGet('editor-inspector-body')
     const status = mustGet('editor-status')
-    const left = mustGet('editor-left')
-    const inspector = mustGet('editor-inspector')
-    const sections: Record<PanelName, HTMLElement> = {
-        hierarchy: mustGet('editor-hierarchy-section'),
-        assets: mustGet('editor-assets-section'),
-        inspector,
-    }
+    const layout = new PanelLayoutController({
+        panels: {
+            hierarchy: mustGet('editor-hierarchy-panel'),
+            assets: mustGet('editor-assets-panel'),
+            inspector: mustGet('editor-inspector'),
+        },
+        onStatus: handlers.onStatus,
+    })
     const panelState: Record<PanelName, boolean> = {
-        hierarchy: true,
-        assets: true,
-        inspector: true,
+        hierarchy: layout.isVisible('hierarchy'),
+        assets: layout.isVisible('assets'),
+        inspector: layout.isVisible('inspector'),
     }
     const gizmoState = {
         lights: true,
@@ -156,11 +158,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
             })
             menu.append(row)
         }
-        const rect = anchor.getBoundingClientRect()
-        menu.style.position = 'fixed'
-        menu.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - 190))}px`
-        menu.style.top = `${rect.bottom + 2}px`
-        document.body.append(menu)
+        positionMenu(menu, anchor)
         activeMenu = menu
         activeAnchor = anchor
     }
@@ -177,15 +175,9 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
     })
     window.addEventListener('resize', closeMenu)
 
-    const applyPanelState = () => {
-        for (const name of Object.keys(sections) as PanelName[]) {
-            sections[name].hidden = !panelState[name]
-        }
-        left.hidden = !panelState.hierarchy && !panelState.assets
-    }
     const togglePanel = (name: PanelName) => {
         panelState[name] = !panelState[name]
-        applyPanelState()
+        layout.setVisible(name, panelState[name])
     }
 
     const fileButton = button('File', 'File menu')
@@ -309,6 +301,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         setMode(mode) {
             playing = mode === 'play'
             document.body.classList.toggle('ed-playing', playing)
+            layout.setPlaying(playing)
             fileButton.disabled = playing
             viewButton.disabled = playing
             playButton.disabled = playing

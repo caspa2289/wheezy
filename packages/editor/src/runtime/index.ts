@@ -15,6 +15,7 @@ export {
 } from './document/components'
 export {
     applyDocument,
+    applySkybox,
     instantiateNode,
     type IApplyOptions,
 } from './document/apply'

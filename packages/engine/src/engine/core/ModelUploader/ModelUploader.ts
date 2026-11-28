@@ -203,6 +203,7 @@ export class ModelUploader {
         if (!defaultMaterial) {
             defaultMaterial = {
                 name: 'Default wheezy material',
+                sourceId: 'default',
                 emissiveFactor: vec3.create(1, 1, 1),
                 metallicFactor: 1,
                 roughnessFactor: 1,
@@ -249,6 +250,7 @@ export class ModelUploader {
         modelData.materials.forEach((value, key) => {
             const material: IMaterial = {
                 name: value.name,
+                sourceId: key,
                 emissiveFactor:
                     value?.emissiveFactor ?? defaultMaterial.emissiveFactor,
                 metallicFactor:

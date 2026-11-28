@@ -16,8 +16,8 @@ export type { TPrimitiveKind }
  * for the Create menu, built with the engine's procedural-mesh recipe
  * (attribute arrays into `scene.bufferStorage` + `GLTFAccessor`s matching the
  * hardcoded vertex layout, CCW winding). Geometry and the shared material are
- * cached per scene; the material registers in `scene.materialStorage` so
- * `Scene.dispose` destroys its 1×1 texture with everything else.
+ * cached per scene; each node gets independent material factors over shared
+ * textures owned by the scene-registered base material.
  *
  * Canonical sizes (unit-scale, centered on the node origin; scale via the
  * node transform): cube 1×1×1, sphere r=0.5, plane 1×1 on XZ at y=0
@@ -460,8 +460,9 @@ function ensureGeometry(scene: IScene, kind: TPrimitiveKind): MeshAccessors {
 }
 
 /**
- * Attaches a primitive Mesh component to `node` (geometry + material shared
- * per scene). Primitives cast shadows — they are scene content, not gizmos.
+ * Attaches a primitive Mesh component to `node` (geometry and textures shared
+ * per scene, editable material factors independent per node). Primitives cast
+ * shadows — they are scene content, not gizmos.
  */
 export function createPrimitiveMesh(
     node: IGameObject,
@@ -469,6 +470,12 @@ export function createPrimitiveMesh(
     kind: TPrimitiveKind
 ): IMesh {
     const geometry = ensureGeometry(scene, kind)
+    const shared = ensureMaterial(scene)
+    const material: IMaterial = {
+        ...shared,
+        baseColorFactor: new Float32Array(shared.baseColorFactor),
+        emissiveFactor: new Float32Array(shared.emissiveFactor),
+    }
     return new Mesh(
         node,
         geometry.positions,
@@ -476,6 +483,6 @@ export function createPrimitiveMesh(
         geometry.normals,
         geometry.uvs,
         geometry.tangents,
-        ensureMaterial(scene)
+        material
     )
 }

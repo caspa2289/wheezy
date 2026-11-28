@@ -1,7 +1,7 @@
 import { type IGameObject, type IScene } from '@wheezy/engine'
 import { type DocumentBindings } from '../../runtime'
 import { ASSET_DRAG_MIME, readAssetDrag, type IAssetDragData } from './assets'
-import { showContextMenu } from './menu'
+import { positionMenu, showContextMenu } from './menu'
 
 export interface IHierarchyHandlers {
     selected: () => string | null
@@ -70,7 +70,7 @@ export class HierarchyPanel {
                 handlers.reparent(dragged, null)
             }
         })
-        document.addEventListener('pointerdown', (event) => {
+        container.ownerDocument.addEventListener('pointerdown', (event) => {
             if (!this.#openMenu) {
                 return
             }
@@ -147,11 +147,7 @@ export class HierarchyPanel {
                 item(`Model: ${asset.id}`, 'model', asset.id)
             }
         }
-        const rect = anchor.getBoundingClientRect()
-        menu.style.position = 'fixed'
-        menu.style.left = `${rect.left}px`
-        menu.style.top = `${rect.bottom + 2}px`
-        document.body.append(menu)
+        positionMenu(menu, anchor)
         this.#openMenu = menu
     }
 

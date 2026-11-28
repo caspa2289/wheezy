@@ -182,11 +182,13 @@ export class EditorCameraRig {
         }
         if (pointer.button === 2) {
             pointer.preventDefault()
+            this.#stopPanning()
             this.#looking = true
             this.#lookPointerId = pointer.pointerId
             this.#canvas.setPointerCapture(pointer.pointerId)
         } else if (pointer.button === 1) {
             pointer.preventDefault()
+            this.#stopLooking()
             this.#panning = true
             this.#panPointerId = pointer.pointerId
             this.#canvas.setPointerCapture(pointer.pointerId)
@@ -215,9 +217,13 @@ export class EditorCameraRig {
 
     #onPointerMove = (event: Event) => {
         const pointer = event as PointerEvent
-        if (pointer.pointerType !== 'mouse') {
-            this.analogX += pointer.movementX
-            this.analogY += pointer.movementY
+        if (this.#panning && pointer.pointerId === this.#panPointerId) {
+            if ((pointer.buttons & PAN_BUTTONS_MASK) === 0) {
+                this.#stopPanning()
+                return
+            }
+            this.analogPanX += pointer.movementX
+            this.analogPanY += pointer.movementY
             return
         }
         if (this.#looking && pointer.pointerId === this.#lookPointerId) {
@@ -226,14 +232,6 @@ export class EditorCameraRig {
                 return
             }
             this.analogX += pointer.movementX
-            this.analogY += pointer.movementY
-        }
-        if (this.#panning && pointer.pointerId === this.#panPointerId) {
-            if ((pointer.buttons & PAN_BUTTONS_MASK) === 0) {
-                this.#stopPanning()
-                return
-            }
-            this.analogPanX += pointer.movementX
             this.analogY += pointer.movementY
         }
     }

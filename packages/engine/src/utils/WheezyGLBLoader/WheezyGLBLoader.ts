@@ -208,7 +208,7 @@ export class WheezyGLBLoader {
                             : undefined,
                 }
 
-                const id = generateId()
+                const id = `material:${index}`
                 materialsIndexMap.set(index, id)
                 materialsMap.set(id, material)
             }

@@ -25,7 +25,8 @@
             /* play mode: the canvas is the whole view — hide every panel */
             body.ed-playing #editor-toolbar,
             body.ed-playing #editor-tools,
-            body.ed-playing #editor-left,
+            body.ed-playing #editor-hierarchy-panel,
+            body.ed-playing #editor-assets-panel,
             body.ed-playing #editor-inspector,
             body.ed-playing #editor-status {
                 display: none;
@@ -78,24 +79,101 @@
                 min-width: 82px;
                 justify-content: center;
             }
-            #editor-left {
-                top: 72px;
-                left: 0;
-                bottom: 22px;
-                width: 240px;
-                display: flex;
-                flex-direction: column;
-                border-left: none;
-                border-bottom: none;
-            }
             #editor-inspector {
                 top: 72px;
                 right: 0;
                 bottom: 22px;
                 width: 280px;
-                overflow-y: auto;
-                border-right: none;
-                border-bottom: none;
+            }
+            .ed-document-panel {
+                display: flex;
+                flex-direction: column;
+                min-width: 180px;
+                min-height: 120px;
+                resize: both;
+                overflow: hidden;
+            }
+            .ed-document-panel > .ed-body {
+                flex: 1;
+                min-height: 0;
+                overflow: auto;
+            }
+            #editor-inspector-body {
+                display: grid;
+                grid-template-columns: repeat(auto-fill, 258px);
+                gap: 8px;
+                align-items: start;
+                align-content: start;
+            }
+            #editor-inspector-body .ed-card {
+                min-width: 0;
+                margin-bottom: 0;
+            }
+            #editor-inspector-actions {
+                flex: 0 0 auto;
+                padding: 4px 10px 8px;
+                border-bottom: 1px solid var(--ed-border);
+            }
+            #editor-inspector-actions .ed-btn {
+                width: 100%;
+                justify-content: center;
+            }
+            .ed-color-input {
+                width: 48px;
+                height: 26px;
+                padding: 0;
+                border: 1px solid var(--ed-border);
+                background: transparent;
+            }
+            .ed-skybox-faces {
+                display: grid;
+                grid-template-columns: repeat(6, 1fr);
+                gap: 3px;
+                flex: 1;
+            }
+            .ed-skybox-faces .ed-btn {
+                justify-content: center;
+                padding: 3px 4px;
+                text-transform: uppercase;
+            }
+            .ed-panel-title {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                cursor: move;
+                touch-action: none;
+            }
+            .ed-panel-detach {
+                border: 0;
+                background: transparent;
+                color: var(--ed-dim);
+                font: inherit;
+                cursor: pointer;
+                padding: 0 2px;
+                text-transform: none;
+            }
+            .ed-panel-detach:hover {
+                color: var(--ed-accent);
+            }
+            .ed-detached-body {
+                margin: 0;
+                overflow: hidden;
+                background: #16171a;
+            }
+            .ed-document-panel.ed-detached {
+                inset: 0 !important;
+                width: 100% !important;
+                height: 100% !important;
+                min-width: 0;
+                min-height: 0;
+                resize: none;
+                border: 0;
+            }
+            .ed-detached .ed-panel-title {
+                cursor: default;
+            }
+            .ed-detached-body.ed-playing .ed-document-panel {
+                display: none;
             }
             #editor-status {
                 bottom: 0;
@@ -232,6 +310,11 @@
                 padding: 6px 8px;
                 margin-bottom: 8px;
             }
+            .ed-card-label {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+            }
             .ed-card-title {
                 display: flex;
                 align-items: center;
@@ -328,6 +411,10 @@
                 display: flex;
                 flex-direction: column;
                 min-width: 170px;
+                max-width: calc(100vw - 16px);
+                max-height: calc(100vh - 16px);
+                overflow-y: auto;
+                overscroll-behavior: contain;
                 color: var(--ed-text);
                 font:
                     12px/1.45 ui-monospace,
@@ -494,18 +581,44 @@
         <canvas id="webgpu-canvas"></canvas>
         <div id="editor-toolbar" class="ed-panel"></div>
         <div id="editor-tools" class="ed-panel"></div>
-        <div id="editor-left" class="ed-panel">
-            <div class="ed-section" id="editor-hierarchy-section">
-                <div class="ed-title">Hierarchy</div>
-                <div class="ed-body" id="editor-hierarchy"></div>
+        <div id="editor-hierarchy-panel" class="ed-panel">
+            <div class="ed-title ed-panel-title">
+                <span>Hierarchy</span>
+                <button
+                    class="ed-panel-detach"
+                    data-detach-panel="hierarchy"
+                    title="Detach or dock Hierarchy"
+                >
+                    ↗
+                </button>
             </div>
-            <div class="ed-section" id="editor-assets-section">
-                <div class="ed-title">Assets</div>
-                <div class="ed-body" id="editor-assets"></div>
+            <div class="ed-body" id="editor-hierarchy"></div>
+        </div>
+        <div id="editor-assets-panel" class="ed-panel">
+            <div class="ed-title ed-panel-title">
+                <span>Assets</span>
+                <button
+                    class="ed-panel-detach"
+                    data-detach-panel="assets"
+                    title="Detach or dock Assets"
+                >
+                    ↗
+                </button>
             </div>
+            <div class="ed-body" id="editor-assets"></div>
         </div>
         <div id="editor-inspector" class="ed-panel">
-            <div class="ed-title">Inspector</div>
+            <div class="ed-title ed-panel-title">
+                <span>Inspector</span>
+                <button
+                    class="ed-panel-detach"
+                    data-detach-panel="inspector"
+                    title="Detach or dock Inspector"
+                >
+                    ↗
+                </button>
+            </div>
+            <div id="editor-inspector-actions"></div>
             <div class="ed-body" id="editor-inspector-body"></div>
         </div>
         <div id="editor-status" class="ed-panel"></div>

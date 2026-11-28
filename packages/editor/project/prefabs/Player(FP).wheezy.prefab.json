@@ -1,0 +1,72 @@
+{
+    "format": "wheezy-prefab/1",
+    "meta": {
+        "name": "Player(FP)",
+        "editorVersion": "0.1.0"
+    },
+    "root": "player-fp-root",
+    "assets": {},
+    "nodes": [
+        {
+            "id": "player-fp-root",
+            "name": "Player(FP)",
+            "parent": null,
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1]
+            },
+            "components": [
+                {
+                    "type": "rigidBody",
+                    "bodyType": "kinematic"
+                },
+                {
+                    "type": "collider",
+                    "shape": {
+                        "type": "capsule",
+                        "halfHeight": 0.5,
+                        "radius": 0.4
+                    },
+                    "offset": [0, 0, 0],
+                    "layers": {
+                        "membership": 1,
+                        "filter": 65535
+                    }
+                },
+                {
+                    "type": "characterController",
+                    "offset": 0.05,
+                    "autostep": {
+                        "maxHeight": 0.4,
+                        "minWidth": 0.2,
+                        "includeDynamic": false
+                    },
+                    "maxSlopeClimbAngle": 45,
+                    "minSlopeSlideAngle": 50,
+                    "snapToGround": 0.2,
+                    "applyImpulsesToDynamicBodies": true
+                }
+            ]
+        },
+        {
+            "id": "player-fp-camera",
+            "name": "Camera",
+            "parent": "player-fp-root",
+            "transform": {
+                "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.7, 0, 1]
+            },
+            "components": [
+                {
+                    "type": "camera",
+                    "active": true,
+                    "fov": 72,
+                    "zNear": 0.05,
+                    "zFar": 1000
+                },
+                {
+                    "type": "audioListener",
+                    "enabled": true
+                }
+            ]
+        }
+    ]
+}

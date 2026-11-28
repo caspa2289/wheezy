@@ -8,6 +8,18 @@
         "shrek": {
             "kind": "glb",
             "path": "assets/Shrek.glb"
+        },
+        "DamagedHelmet": {
+            "kind": "glb",
+            "path": "assets/DamagedHelmet.glb"
+        },
+        "spinner": {
+            "kind": "script",
+            "path": "scripts/Spinner.ts"
+        },
+        "Spinner": {
+            "kind": "script",
+            "path": "scripts/Spinner.ts"
         }
     },
     "environment": {
@@ -66,84 +78,101 @@
             ]
         },
         {
-            "id": "d-camera",
-            "name": "MainCamera",
+            "id": "8b22b674-6cc2-46ea-a9c1-a522bec627de",
+            "name": "DamagedHelmet",
             "parent": null,
             "transform": {
                 "matrix": [
-                    1, 0, 0, 0, 0, 0.9486830234527588, -0.3162280023097992, 0,
-                    0, 0.3162280023097992, 0.9486830234527588, 0, 0, 3, 9, 1
+                    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0.17161846160888672,
+                    2.4057884216308594, 2.7113687992095947, 1
+                ]
+            },
+            "components": [
+                {
+                    "type": "model",
+                    "asset": "DamagedHelmet",
+                    "materials": {
+                        "material:0": {
+                            "baseColor": [1, 1, 1],
+                            "metallic": 1,
+                            "roughness": 1
+                        }
+                    }
+                },
+                {
+                    "type": "script",
+                    "asset": "Spinner",
+                    "enabled": true,
+                    "properties": {
+                        "speed": 5
+                    }
+                }
+            ]
+        },
+        {
+            "id": "31eb4459-b796-4322-999e-378216b757e6",
+            "name": "Player(FP)",
+            "parent": null,
+            "transform": {
+                "matrix": [
+                    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.1779642105102539,
+                    0.8396745920181274, 8.941207885742188, 1
+                ]
+            },
+            "components": [
+                {
+                    "type": "rigidBody",
+                    "bodyType": "kinematic"
+                },
+                {
+                    "type": "collider",
+                    "shape": {
+                        "type": "capsule",
+                        "halfHeight": 0.5,
+                        "radius": 0.4
+                    },
+                    "offset": [0, 0, 0],
+                    "layers": {
+                        "membership": 1,
+                        "filter": 65535
+                    }
+                },
+                {
+                    "type": "characterController",
+                    "offset": 0.05,
+                    "autostep": {
+                        "maxHeight": 0.4,
+                        "minWidth": 0.2,
+                        "includeDynamic": false
+                    },
+                    "maxSlopeClimbAngle": 45,
+                    "minSlopeSlideAngle": 50,
+                    "snapToGround": 0.2,
+                    "applyImpulsesToDynamicBodies": true
+                }
+            ]
+        },
+        {
+            "id": "a477b200-6a71-45f3-8a87-3df464be818c",
+            "name": "Camera",
+            "parent": "31eb4459-b796-4322-999e-378216b757e6",
+            "transform": {
+                "matrix": [
+                    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.699999988079071, 0,
+                    1
                 ]
             },
             "components": [
                 {
                     "type": "camera",
                     "active": true,
-                    "fov": 59.99999999999999,
-                    "zNear": 0.1,
-                    "zFar": 500
-                }
-            ]
-        },
-        {
-            "id": "d-crate",
-            "name": "Crate",
-            "parent": null,
-            "transform": {
-                "matrix": [
-                    -4.536409378051758, 0, -5.555499577419008e-16, 0, 0, 1, 0,
-                    0, 5.868138379459386e-16, 0, -4.791698455810547, 0,
-                    0.17186641693115234, 0.49862587451934814, 1.5, 1
-                ]
-            },
-            "components": [
-                {
-                    "type": "primitive",
-                    "kind": "cube"
+                    "fov": 72,
+                    "zNear": 0.05,
+                    "zFar": 1000
                 },
                 {
-                    "type": "rigidBody",
-                    "bodyType": "dynamic"
-                },
-                {
-                    "type": "collider",
-                    "shape": {
-                        "type": "box",
-                        "halfExtents": [0.5, 0.5, 0.5]
-                    },
-                    "offset": [0, 0, 0],
-                    "layers": {
-                        "membership": 1,
-                        "filter": 65535
-                    },
-                    "density": 500
-                }
-            ]
-        },
-        {
-            "id": "d-shrek",
-            "name": "Shrek",
-            "parent": null,
-            "transform": {
-                "matrix": [
-                    -0.9999419450759888, 1.2114500792669459e-16,
-                    0.010775916278362274, 0, 1.2245756488780393e-16, 1,
-                    1.2114502116158439e-16, 0, -0.010775916278362274,
-                    1.2245757812269373e-16, -0.9999419450759888, 0,
-                    0.003695861902087927, 1.024925708770752, 1.187340259552002,
-                    1
-                ]
-            },
-            "components": [
-                {
-                    "type": "model",
-                    "asset": "shrek"
-                },
-                {
-                    "type": "animator",
-                    "defaultClip": "m_Shrek_int_footTap2",
-                    "loop": true,
-                    "speed": 1
+                    "type": "audioListener",
+                    "enabled": true
                 }
             ]
         }

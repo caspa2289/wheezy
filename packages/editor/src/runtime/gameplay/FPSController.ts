@@ -65,6 +65,10 @@ export class FPSController {
     canvas: HTMLCanvasElement
     gameObject: IGameObject
 
+    #listeners: Array<
+        [EventTarget, string, EventListenerOrEventListenerObject]
+    > = []
+
     constructor(props: FPSControllerProps) {
         this.canvas = props.canvas
         this.gameObject = props.gameObject
@@ -78,65 +82,66 @@ export class FPSController {
             this.pitch = -Math.asin(matrix[9]!)
         }
 
-        window.addEventListener('keydown', (evt: any) => {
-            switch (evt.code) {
-                case 'KeyA':
-                    this.moveLeft = true
-                    break
-                case 'KeyD':
-                    this.moveRight = true
-                    break
-                case 'KeyS':
-                    this.moveBack = true
-                    break
-                case 'KeyW':
-                    this.moveForward = true
-                    break
-                case 'Space':
-                    this.moveUp = true
-                    break
-                case 'ControlLeft':
-                    this.moveDown = true
-                    break
-                default:
-                    break
-            }
-        })
+        this.#listen(window, 'keydown', this.#onKeyDown)
+        this.#listen(window, 'keyup', this.#onKeyUp)
+        this.#listen(this.canvas, 'pointermove', this.#onPointerMove)
+    }
 
-        window.addEventListener('keyup', (evt: any) => {
-            switch (evt.code) {
-                case 'KeyA':
-                    this.moveLeft = false
-                    break
-                case 'KeyD':
-                    this.moveRight = false
-                    break
-                case 'KeyS':
-                    this.moveBack = false
-                    break
-                case 'KeyW':
-                    this.moveForward = false
-                    break
-                case 'Space':
-                    this.moveUp = false
-                    break
-                case 'ControlLeft':
-                    this.moveDown = false
-                    break
-                default:
-                    break
-            }
-        })
+    destroy() {
+        for (const [target, type, handler] of this.#listeners) {
+            target.removeEventListener(type, handler)
+        }
+        this.#listeners.length = 0
+    }
 
-        this.canvas.addEventListener('pointermove', (evt) => {
-            const mouseDown =
-                evt.pointerType == 'mouse' ? (evt.buttons & 1) !== 0 : true
+    #listen(
+        target: EventTarget,
+        type: string,
+        handler: EventListenerOrEventListenerObject
+    ) {
+        target.addEventListener(type, handler)
+        this.#listeners.push([target, type, handler])
+    }
 
-            if (mouseDown) {
-                this.analogX += evt.movementX
-                this.analogY += evt.movementY
-            }
-        })
+    #setKey(code: string, down: boolean) {
+        switch (code) {
+            case 'KeyA':
+                this.moveLeft = down
+                break
+            case 'KeyD':
+                this.moveRight = down
+                break
+            case 'KeyS':
+                this.moveBack = down
+                break
+            case 'KeyW':
+                this.moveForward = down
+                break
+            case 'Space':
+                this.moveUp = down
+                break
+            case 'ControlLeft':
+                this.moveDown = down
+                break
+        }
+    }
+
+    #onKeyDown = (event: Event) => {
+        this.#setKey((event as KeyboardEvent).code, true)
+    }
+
+    #onKeyUp = (event: Event) => {
+        this.#setKey((event as KeyboardEvent).code, false)
+    }
+
+    #onPointerMove = (event: Event) => {
+        const pointer = event as PointerEvent
+        const mouseDown =
+            pointer.pointerType === 'mouse' ? (pointer.buttons & 1) !== 0 : true
+        if (mouseDown) {
+            this.analogX += pointer.movementX
+            this.analogY += pointer.movementY
+        }
     }
 
     #getSign = (positive: boolean, negative: boolean) =>

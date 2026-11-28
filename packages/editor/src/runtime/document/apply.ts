@@ -1,4 +1,6 @@
 import {
+    createGradientSkybox,
+    createSolidSkybox,
     GameObject,
     type IGameObject,
     type IScene,
@@ -15,6 +17,7 @@ import {
     type IDocumentNode,
     type IEnvironmentJson,
     type ISceneDocument,
+    type TSkyboxJson,
     normalizeSceneDocument,
 } from './types'
 
@@ -149,30 +152,60 @@ async function applyEnvironment(
     if (environment.antiAliasing) {
         renderer.antiAliasing = environment.antiAliasing
     }
-    if (environment.skybox) {
-        const asset = bindings.assets.get(environment.skybox.asset)
-        if (!asset || asset.kind !== 'cubemap') {
-            throw new Error(
-                `wheezy editor: environment.skybox references unknown cubemap asset '${environment.skybox.asset}'`
-            )
-        }
-        const bitmaps = await Promise.all(
-            CUBEMAP_FACES.map(async (face) => {
-                const url = `${assetBase}${asset.basePath}_${face}.${asset.format}`
-                const response = await fetch(url)
-                if (!response.ok) {
-                    throw new Error(
-                        `wheezy editor: cubemap face load failed (${response.status}): ${url}`
-                    )
-                }
-                return createImageBitmap(await response.blob())
-            })
-        )
-        renderer.setSkyBoxTexture(bitmaps as TSkyboxBitmaps)
-        bindings.skyboxAssetId = environment.skybox.asset
-    } else if (environment.skybox === null) {
-        // explicit null = "no skybox asset"; an ABSENT key (partial/fragment
-        // applies) leaves the current skybox tracking untouched
-        bindings.skyboxAssetId = undefined
+    if (environment.skybox !== undefined) {
+        await applySkybox(environment.skybox, bindings, assetBase)
     }
+}
+
+export async function applySkybox(
+    skybox: TSkyboxJson | null,
+    bindings: DocumentBindings,
+    assetBase: string
+) {
+    if (!skybox) {
+        bindings.skybox = null
+        await renderer.setDefaultSkyBoxTexture()
+        return
+    }
+    if (skybox.mode === 'color') {
+        renderer.setSkyBoxTexture(
+            await createSolidSkybox(vec3.create(...skybox.color))
+        )
+        bindings.skybox = structuredClone(skybox)
+        return
+    }
+    if (skybox.mode === 'gradient') {
+        renderer.setSkyBoxTexture(
+            await createGradientSkybox(
+                vec3.create(...skybox.topColor),
+                vec3.create(...skybox.bottomColor)
+            )
+        )
+        bindings.skybox = structuredClone(skybox)
+        return
+    }
+    if (!skybox.asset) {
+        bindings.skybox = { mode: 'cubemap' }
+        return
+    }
+    const asset = bindings.assets.get(skybox.asset)
+    if (!asset || asset.kind !== 'cubemap') {
+        throw new Error(
+            `wheezy editor: environment.skybox references unknown cubemap asset '${skybox.asset}'`
+        )
+    }
+    const bitmaps = await Promise.all(
+        CUBEMAP_FACES.map(async (face) => {
+            const url = `${assetBase}${asset.basePath}_${face}.${asset.format}`
+            const response = await fetch(url)
+            if (!response.ok) {
+                throw new Error(
+                    `wheezy editor: cubemap face load failed (${response.status}): ${url}`
+                )
+            }
+            return createImageBitmap(await response.blob())
+        })
+    )
+    renderer.setSkyBoxTexture(bitmaps as TSkyboxBitmaps)
+    bindings.skybox = { mode: 'cubemap', asset: skybox.asset }
 }

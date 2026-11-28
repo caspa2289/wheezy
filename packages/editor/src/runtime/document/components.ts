@@ -6,6 +6,7 @@ import {
     EntityTypes,
     type ICharacterControllerOptions,
     type IGameObject,
+    type IMaterial,
     type IScene,
     type TColliderShape,
     PerspectiveCamera,
@@ -15,7 +16,7 @@ import {
     ScriptComponent,
     WheezyGLBLoader,
 } from '@wheezy/engine'
-import { vec3, type Vec3 } from 'wgpu-matrix'
+import { vec3, vec4, type Vec3 } from 'wgpu-matrix'
 import { CharacterController } from '../gameplay/CharacterController'
 import { createPrimitiveMesh } from '../primitives'
 import { scriptPropertyDefaults } from '../scripting/ScriptLibrary'
@@ -32,6 +33,7 @@ import {
     type ISpotLightComponentJson,
     type ICameraComponentJson,
     type IModelComponentJson,
+    type IMaterialOverrideJson,
     type IRigidBodyComponentJson,
     type IScriptComponentJson,
     type TColliderShapeJson,
@@ -63,6 +65,48 @@ const vec3ToTuple = (value: Vec3): TVec3Json => [
     value[1]!,
     value[2]!,
 ]
+
+function materialToJson(material: IMaterial): IMaterialOverrideJson {
+    return {
+        baseColor: vec3ToTuple(material.baseColorFactor as unknown as Vec3),
+        metallic: material.metallicFactor,
+        roughness: material.roughnessFactor,
+    }
+}
+
+const materialKey = (material: IMaterial) => material.sourceId
+
+function applyMaterialOverride(
+    material: IMaterial,
+    override: IMaterialOverrideJson
+) {
+    material.baseColorFactor = vec4.create(
+        override.baseColor[0],
+        override.baseColor[1],
+        override.baseColor[2],
+        material.baseColorFactor[3] ?? 1
+    )
+    material.metallicFactor = override.metallic
+    material.roughnessFactor = override.roughness
+}
+
+function walkModelMeshes(
+    scene: IScene,
+    root: IGameObject,
+    visit: (material: IMaterial) => void
+) {
+    const walk = (gameObject: IGameObject) => {
+        for (const mesh of gameObject.getComponents(EntityTypes.mesh)) {
+            visit(mesh.material)
+        }
+        const path = scene.objectManager.getObjectPath(gameObject)
+        const content = path
+            ? scene.objectManager.sceneTree.getNodeContentAt(path)
+            : null
+        content?.children?.forEach((child) => walk(child.gameObject))
+    }
+    walk(root)
+}
 
 function jsonToShape(json: TColliderShapeJson): TColliderShape {
     switch (json.type) {
@@ -166,12 +210,24 @@ export async function applyComponent(
             }
             const root = await scene.uploadModel({ modelData: preload })
             scene.objectManager.reparentObject(root, node)
+            if (json.materials) {
+                walkModelMeshes(scene, root, (material) => {
+                    const key = materialKey(material)
+                    const override = key ? json.materials?.[key] : undefined
+                    if (override) {
+                        applyMaterialOverride(material, override)
+                    }
+                })
+            }
             bindings.setModelAsset(node, json.asset, root)
             markSubtreeAssetOwned(scene, root, bindings)
             return
         }
         case 'primitive': {
-            createPrimitiveMesh(node, scene, json.kind)
+            const mesh = createPrimitiveMesh(node, scene, json.kind)
+            if (json.material) {
+                applyMaterialOverride(mesh.material, json.material)
+            }
             // the mesh component itself is not serialized — the primitive
             // setting re-creates it deterministically on load/undo
             bindings.setSetting(node.id, json)
@@ -368,20 +424,36 @@ function markSubtreeAssetOwned(
 
 export function serializeComponents(
     gameObject: IGameObject,
-    bindings: DocumentBindings
+    bindings: DocumentBindings,
+    scene: IScene
 ): TComponentJson[] {
     const out: TComponentJson[] = []
 
     const primitive = bindings.settingOf(gameObject.id, 'primitive')
     if (primitive) {
-        out.push(primitive as IPrimitiveComponentJson)
+        const mesh = gameObject.getComponent(EntityTypes.mesh)
+        out.push({
+            ...(primitive as IPrimitiveComponentJson),
+            ...(mesh ? { material: materialToJson(mesh.material) } : {}),
+        })
     }
 
     const modelAsset = bindings.modelAssetOf(gameObject.id)
     if (modelAsset !== undefined) {
+        const materials: Record<string, IMaterialOverrideJson> = {}
+        const root = bindings.modelRootOf(gameObject.id)
+        if (root) {
+            walkModelMeshes(scene, root, (material) => {
+                const key = materialKey(material)
+                if (key) {
+                    materials[key] = materialToJson(material)
+                }
+            })
+        }
         out.push({
             type: 'model',
             asset: modelAsset,
+            ...(Object.keys(materials).length > 0 ? { materials } : {}),
         } satisfies IModelComponentJson)
     }
 

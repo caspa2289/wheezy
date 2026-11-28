@@ -14,6 +14,13 @@ export type EditorIcon =
     | 'script'
     | 'prefab'
     | 'audio'
+    | 'transform'
+    | 'camera'
+    | 'light'
+    | 'rigid-body'
+    | 'collider'
+    | 'animation'
+    | 'controller'
 
 const paths: Record<EditorIcon, string> = {
     play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>',
@@ -33,6 +40,17 @@ const paths: Record<EditorIcon, string> = {
     script: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 12l-2 2 2 2M15 12l2 2-2 2M13 11l-2 8"/>',
     prefab: '<path d="m12 2 8 4.5v9L12 20l-8-4.5v-9z"/><path d="m4 6.5 8 4.5 8-4.5M12 11v9"/><path d="M17 3v5M14.5 5.5h5"/>',
     audio: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/>',
+    transform: '<path d="M5 3v16M3 5h4M3 19h4M19 5v16M15 5h4M15 19h4M8 12h8"/>',
+    camera: '<path d="m15 10 5-3v10l-5-3z"/><rect x="3" y="5" width="12" height="14" rx="2"/>',
+    light: '<path d="M9 18h6M10 22h4M8.5 14.5a6 6 0 1 1 7 0L15 18H9z"/><path d="M12 2V0M4.9 4.9 3.5 3.5M19.1 4.9l1.4-1.4M2 12H0M24 12h-2"/>',
+    'rigid-body':
+        '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16M7 7l10 10M17 7 7 17"/>',
+    collider:
+        '<path d="m12 2 9 5v10l-9 5-9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10" stroke-dasharray="2 2"/>',
+    animation:
+        '<path d="M4 19c3-9 6 0 9-9s5 0 7-5"/><circle cx="4" cy="19" r="2"/><circle cx="20" cy="5" r="2"/>',
+    controller:
+        '<path d="M7 8h10l3 5v5l-3 2-2-4H9l-2 4-3-2v-5z"/><path d="M7 11v4M5 13h4M15 12h1M18 14h1"/>',
 }
 
 export function icon(name: EditorIcon, size = 16): SVGSVGElement {
@@ -46,6 +64,7 @@ export function icon(name: EditorIcon, size = 16): SVGSVGElement {
     svg.setAttribute('stroke-linecap', 'round')
     svg.setAttribute('stroke-linejoin', 'round')
     svg.setAttribute('aria-hidden', 'true')
+    svg.dataset.icon = name
     svg.classList.add('ed-icon')
     svg.innerHTML = paths[name]
     return svg
