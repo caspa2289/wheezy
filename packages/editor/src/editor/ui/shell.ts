@@ -185,6 +185,24 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         layout.setVisible(name, panelState[name])
     }
 
+    const resetPanels = () => {
+        layout.reset()
+        for (const name of Object.keys(panelState) as PanelName[]) {
+            panelState[name] = true
+        }
+        handlers.onStatus('Panel layout reset to defaults')
+    }
+
+    const brand = el('div', undefined, 'ed-brand')
+    const brandMark = el('span', 'w', 'ed-brand-mark')
+    brandMark.setAttribute('aria-hidden', 'true')
+    const brandCopy = el('span', undefined, 'ed-brand-copy')
+    brandCopy.append(
+        el('span', 'wheezy', 'ed-brand-name'),
+        el('span', 'editor', 'ed-brand-tag')
+    )
+    brand.append(brandMark, brandCopy)
+
     const fileButton = button('File', 'File menu')
     fileButton.prepend(icon('file'))
     fileButton.addEventListener('click', () => {
@@ -247,6 +265,8 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
                 action: handlers.onToggleAudioGizmos,
                 keepOpen: true,
             },
+            'separator',
+            { label: 'Reset panel layout', action: resetPanels },
         ])
     })
 
@@ -257,12 +277,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
     playButton.id = 'editor-play'
     playButton.prepend(icon('play'))
     playButton.addEventListener('click', () => handlers.onMode('play'))
-    toolbar.append(
-        fileButton,
-        viewButton,
-        el('span', 'wheezy editor', 'ed-brand'),
-        playButton
-    )
+    toolbar.append(brand, fileButton, viewButton)
 
     const toolButtons = new Map<TTransformTool, HTMLButtonElement>()
     const addTool = (name: EditorIcon, title: string, tool: TTransformTool) => {
@@ -279,7 +294,11 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
     const spaceButton = iconButton('axes', 'Axes: world', () =>
         handlers.onToggleGizmoSpace()
     )
-    tools.append(spaceButton, el('div', undefined, 'ed-sep'))
+    tools.append(
+        el('div', undefined, 'ed-sep'),
+        spaceButton,
+        el('div', undefined, 'ed-sep')
+    )
 
     const undoButton = iconButton(
         'undo',
@@ -293,7 +312,12 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         () => handlers.onRedo(),
         true
     )
-    tools.append(undoButton, redoButton)
+    tools.append(
+        undoButton,
+        redoButton,
+        el('div', undefined, 'ed-sep'),
+        playButton
+    )
 
     inspectorBody.append(el('div', '(nothing selected)', 'ed-dim'))
 
@@ -331,9 +355,6 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
             gizmoState.colliders = colliders
             gizmoState.cameras = cameras
             gizmoState.audio = audio
-            viewButton.dataset['active'] = String(
-                lights || colliders || cameras || audio
-            )
         },
         setTool(activeTool) {
             for (const [tool, btn] of toolButtons) {

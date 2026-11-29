@@ -17,8 +17,40 @@ interface PanelLayoutOptions {
     onStatus: (message: string) => void
 }
 
-const STORAGE_KEY = 'wheezy-editor-layout-v2'
+const STORAGE_KEY = 'wheezy-editor-layout-v3'
 const PANEL_NAMES: PanelName[] = ['hierarchy', 'scenes', 'assets', 'inspector']
+const PANEL_TOP = 68
+const PANEL_BOTTOM = 52
+const PANEL_EDGE = 12
+const PANEL_MIN_WIDTH = 200
+const PANEL_MIN_HEIGHT = 120
+
+function constrainToWorkspace(hostWindow: Window, entry: PanelLayoutEntry) {
+    const maxLeft = Math.max(
+        PANEL_EDGE,
+        hostWindow.innerWidth - entry.width - PANEL_EDGE
+    )
+    const maxTop = Math.max(
+        PANEL_TOP,
+        hostWindow.innerHeight - entry.height - PANEL_BOTTOM
+    )
+    entry.left = Math.max(PANEL_EDGE, Math.min(entry.left, maxLeft))
+    entry.top = Math.max(PANEL_TOP, Math.min(entry.top, maxTop))
+    entry.width = Math.min(
+        entry.width,
+        Math.max(
+            PANEL_MIN_WIDTH,
+            hostWindow.innerWidth - entry.left - PANEL_EDGE
+        )
+    )
+    entry.height = Math.min(
+        entry.height,
+        Math.max(
+            PANEL_MIN_HEIGHT,
+            hostWindow.innerHeight - entry.top - PANEL_BOTTOM
+        )
+    )
+}
 
 export class PanelLayoutController {
     #document: Document
@@ -94,6 +126,16 @@ export class PanelLayoutController {
                 { once: true }
             )
         }
+        this.#window.addEventListener('resize', () => {
+            for (const name of PANEL_NAMES) {
+                if (this.#popups.has(name)) {
+                    continue
+                }
+                constrainToWorkspace(this.#window, this.#layout[name])
+                this.#apply(name)
+            }
+            this.#save()
+        })
         this.#window.addEventListener('beforeunload', () => {
             this.#save()
             this.#disposing = true
@@ -124,6 +166,20 @@ export class PanelLayoutController {
         for (const popup of this.#popups.values()) {
             popup.document.body.classList.toggle('ed-playing', playing)
         }
+    }
+
+    reset() {
+        const defaults = this.#defaults()
+        for (const name of PANEL_NAMES) {
+            this.attach(name)
+            Object.assign(this.#layout[name], defaults[name])
+            this.#panels[name].hidden = false
+            this.#apply(name)
+        }
+        this.#nextZ = Math.max(
+            ...PANEL_NAMES.map((name) => this.#layout[name].z + 1)
+        )
+        this.#save()
     }
 
     detach(name: PanelName) {
@@ -165,6 +221,8 @@ export class PanelLayoutController {
         this.#hosts.set(name, host)
         popup.document.body.append(panel)
         panel.classList.add('ed-detached')
+        panel.style.maxWidth = 'none'
+        panel.style.maxHeight = 'none'
         this.#popups.set(name, popup)
         entry.detached = true
         this.#save()
@@ -227,20 +285,9 @@ export class PanelLayoutController {
             title.setPointerCapture(event.pointerId)
 
             const move = (moveEvent: PointerEvent) => {
-                entry.left = Math.max(
-                    0,
-                    Math.min(
-                        this.#window.innerWidth - 60,
-                        left + moveEvent.clientX - startX
-                    )
-                )
-                entry.top = Math.max(
-                    72,
-                    Math.min(
-                        this.#window.innerHeight - 60,
-                        top + moveEvent.clientY - startY
-                    )
-                )
+                entry.left = left + moveEvent.clientX - startX
+                entry.top = top + moveEvent.clientY - startY
+                constrainToWorkspace(this.#window, entry)
                 this.#apply(name)
             }
             const up = () => {
@@ -271,46 +318,55 @@ export class PanelLayoutController {
         panel.style.top = `${entry.top}px`
         panel.style.width = `${entry.width}px`
         panel.style.height = `${entry.height}px`
+        panel.style.maxWidth = `${Math.max(
+            PANEL_MIN_WIDTH,
+            this.#window.innerWidth - entry.left - PANEL_EDGE
+        )}px`
+        panel.style.maxHeight = `${Math.max(
+            PANEL_MIN_HEIGHT,
+            this.#window.innerHeight - entry.top - PANEL_BOTTOM
+        )}px`
         panel.style.zIndex = String(entry.z)
     }
 
     #defaults(): PanelLayout {
         const width = this.#window.innerWidth
         const height = this.#window.innerHeight
-        const leftHeight = Math.max(160, (height - 102) / 3)
+        const available = Math.max(360, height - PANEL_TOP - PANEL_BOTTOM)
+        const leftHeight = Math.max(120, (available - 20) / 3)
         return {
             hierarchy: {
-                left: 0,
-                top: 72,
-                width: 240,
+                left: PANEL_EDGE,
+                top: PANEL_TOP,
+                width: 248,
                 height: leftHeight,
                 z: 20,
                 visible: true,
                 detached: false,
             },
             scenes: {
-                left: 0,
-                top: 72 + leftHeight,
-                width: 240,
+                left: PANEL_EDGE,
+                top: PANEL_TOP + leftHeight + 10,
+                width: 248,
                 height: leftHeight,
                 z: 21,
                 visible: true,
                 detached: false,
             },
             assets: {
-                left: 0,
-                top: 72 + leftHeight * 2,
-                width: 240,
-                height: Math.max(160, height - 94 - leftHeight * 2),
+                left: PANEL_EDGE,
+                top: PANEL_TOP + (leftHeight + 10) * 2,
+                width: 248,
+                height: Math.max(120, available - leftHeight * 2 - 20),
                 z: 22,
                 visible: true,
                 detached: false,
             },
             inspector: {
-                left: Math.max(0, width - 280),
-                top: 72,
-                width: 280,
-                height: Math.max(160, height - 94),
+                left: Math.max(PANEL_EDGE, width - 300 - PANEL_EDGE),
+                top: PANEL_TOP,
+                width: 300,
+                height: available,
                 z: 23,
                 visible: true,
                 detached: false,
@@ -347,16 +403,9 @@ export class PanelLayoutController {
                 }
                 target.visible = value.visible !== false
                 target.detached = value.detached === true
-                target.width = Math.max(180, target.width)
-                target.height = Math.max(120, target.height)
-                target.left = Math.max(
-                    0,
-                    Math.min(target.left, this.#window.innerWidth - 60)
-                )
-                target.top = Math.max(
-                    72,
-                    Math.min(target.top, this.#window.innerHeight - 60)
-                )
+                target.width = Math.max(PANEL_MIN_WIDTH, target.width)
+                target.height = Math.max(PANEL_MIN_HEIGHT, target.height)
+                constrainToWorkspace(this.#window, target)
             }
         } catch {
             // Invalid layout settings fall back to the default dock.

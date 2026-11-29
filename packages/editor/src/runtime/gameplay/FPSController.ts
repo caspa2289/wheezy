@@ -46,7 +46,7 @@ export class FPSController {
     yaw = 0
     pitch = 0
 
-    movementSpeed = 80
+    movementSpeed = 5
     frictionCoefficient = 0.9
     rotationSpeed = 0.5
 

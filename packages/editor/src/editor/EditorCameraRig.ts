@@ -4,7 +4,6 @@ import { mat4, vec3 } from 'wgpu-matrix'
 const scratchRotation = mat4.identity()
 const scratchAxis = vec3.create()
 const scratchTarget = vec3.create()
-const scratchDelta = vec3.create()
 const scratchPosition = vec3.create()
 
 const clamp = (x: number, min: number, max: number) =>
@@ -39,7 +38,6 @@ export class EditorCameraRig {
     movementSpeed = 25
     panSpeed = 0.01
     boostMultiplier = 3
-    frictionCoefficient = 0.9
     rotationSpeed = 0.5
 
     onSpeedChange?: (speed: number) => void
@@ -311,9 +309,7 @@ export class EditorCameraRig {
             scratchTarget
         )
 
-        const glide = Math.pow(1 - this.frictionCoefficient, deltaTime)
-        vec3.sub(this.velocity, scratchTarget, scratchDelta)
-        vec3.addScaled(scratchTarget, scratchDelta, glide, this.velocity)
+        vec3.copy(scratchTarget, this.velocity)
         vec3.addScaled(
             scratchPosition,
             this.velocity,
