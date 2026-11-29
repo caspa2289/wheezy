@@ -59,6 +59,7 @@ export class FPSController {
     grounded = false
 
     #verticalVelocity = 0
+    #active = true
 
     canvas: HTMLCanvasElement
     gameObject: IGameObject
@@ -83,6 +84,18 @@ export class FPSController {
         this.#listen(window, 'keydown', this.#onKeyDown)
         this.#listen(window, 'keyup', this.#onKeyUp)
         this.#listen(this.canvas, 'pointermove', this.#onPointerMove)
+    }
+
+    activate() {
+        this.#active = true
+    }
+
+    deactivate() {
+        this.#active = false
+        this.moveLeft = this.moveRight = false
+        this.moveForward = this.moveBack = false
+        this.moveUp = this.moveDown = false
+        this.analogX = this.analogY = 0
     }
 
     destroy() {
@@ -125,14 +138,15 @@ export class FPSController {
     }
 
     #onKeyDown = (event: Event) => {
-        this.#setKey((event as KeyboardEvent).code, true)
+        if (this.#active) this.#setKey((event as KeyboardEvent).code, true)
     }
 
     #onKeyUp = (event: Event) => {
-        this.#setKey((event as KeyboardEvent).code, false)
+        if (this.#active) this.#setKey((event as KeyboardEvent).code, false)
     }
 
     #onPointerMove = (event: Event) => {
+        if (!this.#active) return
         const pointer = event as PointerEvent
         const mouseDown =
             pointer.pointerType === 'mouse' ? (pointer.buttons & 1) !== 0 : true
@@ -146,6 +160,7 @@ export class FPSController {
         (positive ? 1 : 0) - (negative ? 1 : 0)
 
     update(deltaTime: number) {
+        if (!this.#active) return
         this.yaw = Stuff.mod(
             this.yaw - this.rotationSpeed * this.analogX * deltaTime,
             Math.PI * 2

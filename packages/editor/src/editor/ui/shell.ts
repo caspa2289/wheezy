@@ -22,6 +22,7 @@ export interface EditorUi {
 export interface EditorUiHandlers {
     onMode: (mode: TEditorMode) => void
     onSave: () => void
+    onSaveAll: () => void
     onExport: () => void
     onImportModel: () => void
     onImportScript: () => void
@@ -41,6 +42,7 @@ export interface EditorUiHandlers {
 interface IDropdownItem {
     label: string
     action: () => void
+    disabled?: boolean
     checked?: () => boolean
     keepOpen?: boolean
 }
@@ -106,6 +108,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
     const layout = new PanelLayoutController({
         panels: {
             hierarchy: mustGet('editor-hierarchy-panel'),
+            scenes: mustGet('editor-scenes-panel'),
             assets: mustGet('editor-assets-panel'),
             inspector: mustGet('editor-inspector'),
         },
@@ -113,6 +116,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
     })
     const panelState: Record<PanelName, boolean> = {
         hierarchy: layout.isVisible('hierarchy'),
+        scenes: layout.isVisible('scenes'),
         assets: layout.isVisible('assets'),
         inspector: layout.isVisible('inspector'),
     }
@@ -142,6 +146,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
             }
             const row = el('button')
             row.type = 'button'
+            row.disabled = entry.disabled ?? false
             const update = () => {
                 row.textContent = `${entry.checked?.() ? '✓' : '\u00a0'} ${entry.label}`
             }
@@ -189,6 +194,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         }
         openDropdown(fileButton, [
             { label: 'Save', action: handlers.onSave },
+            { label: 'Save all', action: handlers.onSaveAll },
             { label: 'Export project', action: handlers.onExport },
             'separator',
             { label: 'Import model…', action: handlers.onImportModel },
@@ -213,6 +219,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         })
         openDropdown(viewButton, [
             panelItem('Hierarchy', 'hierarchy'),
+            panelItem('Scenes', 'scenes'),
             panelItem('Assets', 'assets'),
             panelItem('Inspector', 'inspector'),
             'separator',

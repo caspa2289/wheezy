@@ -1,13 +1,20 @@
-import { engine, Profiler } from '@wheezy/engine'
+import { engine, IndexedDbSaveStore, Profiler, renderer } from '@wheezy/engine'
 import { mat4, vec3 } from 'wgpu-matrix'
 import {
     applyDocument,
     applySkybox,
+    createSingleSceneProject,
     createPrefabDocument,
+    createProjectSceneId,
+    duplicateSceneDocument,
+    normalizeProjectDocument,
+    PROJECT_FILE,
+    registerDocumentScenes,
     type DocumentBindings,
     type IPrefabDocument,
+    type IProjectDocument,
+    type IProjectSceneJson,
     type ISceneDocument,
-    loadScene,
     type RuntimeScene,
     serializeNodeTree,
     serializeScene,
@@ -54,8 +61,10 @@ import {
     readAssetDrag,
     type IAssetDragData,
 } from './ui/assets'
+import { showConfirmDialog, showTextDialog } from './ui/dialogs'
 import { HierarchyPanel, SCENE_SELECTION } from './ui/hierarchy'
 import { InspectorPanel } from './ui/inspector'
+import { ScenesPanel } from './ui/scenes'
 import { buildEditorUi, type EditorUi } from './ui/shell'
 
 export type TEditorMode = 'edit' | 'play'
@@ -82,10 +91,11 @@ const translationMatrix = (x: number, y: number, z: number): number[] => {
  * command stack. Booted from the package's `index.ts` after `initEngine`
  * resolved.
  *
- * Document flow: `?scene=<project-relative path>` (default
+ * Document flow: a project manifest selects the active scene (legacy
+ * `?scene=<project-relative path>` remains supported; default
  * `scenes/default.wheezy.json`) loads a `*.wheezy.json` into the EditorScene
- * at boot; Save (File menu / Ctrl+S) serializes the live scene back and PUTs
- * it under `project/scenes/`. The Profiler is play-mode-only here — it is
+ * at boot; Save (File menu / Ctrl+S) serializes the live scene back to its
+ * manifest path. The Profiler is play-mode-only here — it is
  * despawned at boot (edit-mode gizmos run on the editor's own syncers).
  */
 export class EditorApp {
@@ -98,8 +108,10 @@ export class EditorApp {
     #loaded = false
     #busy = false
     #statusOverride?: string
-    /** the live play-mode scene (undefined outside play) */
-    #runtimeScene?: RuntimeScene
+    #project!: IProjectDocument
+    #activeSceneId = 'default'
+    #documents = new Map<string, ISceneDocument>()
+    #dirty = false
 
     #proxies: PickProxies
     #picker: Picker
@@ -109,6 +121,7 @@ export class EditorApp {
     #gizmoDragging = false
     #hierarchy: HierarchyPanel
     #inspector: InspectorPanel
+    #scenes?: ScenesPanel
     #assets: AssetsPanel
     #selection: string | null = null
     #nameCounters = new Map<string, number>()
@@ -123,6 +136,9 @@ export class EditorApp {
             },
             onSave: () => {
                 void this.save()
+            },
+            onSaveAll: () => {
+                void this.saveAll()
             },
             onExport: () => {
                 void this.exportScene()
@@ -350,6 +366,33 @@ export class EditorApp {
                 },
             }
         )
+        this.#scenes = new ScenesPanel(
+            document.getElementById('editor-scene-list')!,
+            {
+                open: (sceneId) => {
+                    void this.openScene(sceneId)
+                },
+                create: () => {
+                    void this.createScene()
+                },
+                playProject: () => {
+                    void this.playProject()
+                },
+                duplicate: (sceneId) => {
+                    void this.#withActiveScene(sceneId, () =>
+                        this.duplicateActiveScene()
+                    )
+                },
+                delete: (sceneId) => {
+                    void this.#withActiveScene(sceneId, () =>
+                        this.deleteActiveScene()
+                    )
+                },
+                setStartup: (sceneId) => {
+                    void this.setStartupScene(sceneId)
+                },
+            }
+        )
         this.#assets = new AssetsPanel(
             document.getElementById('editor-assets')!,
             this.scene.bindings,
@@ -363,6 +406,7 @@ export class EditorApp {
                     }
                 },
                 onChanged: (message) => {
+                    this.#dirty = true
                     this.#refreshAll()
                     this.#updateStatus(message, true)
                 },
@@ -371,8 +415,12 @@ export class EditorApp {
 
         this.commands.onChange = () => {
             this.#ui.setUndoState(this.commands.canUndo, this.commands.canRedo)
+            if (this.#loaded) this.#dirty = true
         }
 
+        window.addEventListener('beforeunload', (event) => {
+            if (this.#dirty) event.preventDefault()
+        })
         window.addEventListener('keydown', (evt) => {
             // Escape is the play-mode exit — the editor chrome (including the
             // STOP button) is hidden while playing
@@ -441,7 +489,17 @@ export class EditorApp {
 
     /** the live play-mode scene (undefined outside play) */
     get runtimeScene(): RuntimeScene | undefined {
-        return this.#runtimeScene
+        return this.#mode === 'play'
+            ? (engine.scenes.active as RuntimeScene | undefined)
+            : undefined
+    }
+
+    get project(): IProjectDocument {
+        return this.#project
+    }
+
+    get activeSceneId(): string {
+        return this.#activeSceneId
     }
 
     /** true once the boot-time document load (if any) has finished */
@@ -485,6 +543,8 @@ export class EditorApp {
             serialize: () => app.serialize(),
             save: () => app.save(),
             exportScene: () => app.exportScene(),
+            openScene: (sceneId: string) => app.openScene(sceneId),
+            playProject: () => app.playProject(),
             select: (nodeId: string | null) => app.select(nodeId),
             pickAt: (x: number, y: number) => app.pickAtScreen(x, y),
             createNode: (spec: ICreateNodeSpec) => app.createNode(spec),
@@ -538,58 +598,63 @@ export class EditorApp {
             if (mode === 'play') {
                 await this.#enterPlay()
             } else {
-                this.#exitPlay()
+                await this.#exitPlay()
             }
         } finally {
             this.#busy = false
         }
     }
 
-    /**
-     * PLAY: serialize the edit scene and boot a fresh RuntimeScene from the
-     * document. Export reconstructs the same document as standalone engine
-     * calls. The edit scene stays alive and untouched
-     * in memory. The profiler is play-mode-only, so it spawns here.
-     */
-    async #enterPlay() {
-        const document = this.serialize()
-        this.scene.bindings.scriptLibrary.invalidate()
-        const runtime = await loadScene(document, {
-            assetBase: ASSET_BASE,
-            scriptLibrary: this.scene.bindings.scriptLibrary,
-            // share the editor's parsed-GLB cache: entering play re-uploads
-            // to the GPU but never re-fetches/re-parses big models
-            glbCache: this.scene.bindings.glbCache,
-        })
-        this.#runtimeScene = runtime
-        this.#mode = 'play'
-        Profiler.spawn()
-        // freeze editor input so flight keys don't bleed into the session
-        this.scene.cameraRig.detach()
-        this.#gizmo.hide()
-        engine.scene = undefined
-        engine.scene = runtime
-        this.#ui.setMode('play')
-        engine.render()
-        this.#updateStatus()
+    async playProject() {
+        if (this.#mode !== 'edit' || this.#busy || !this.#loaded) return
+        this.#busy = true
+        try {
+            await this.#enterPlay(true)
+        } finally {
+            this.#busy = false
+        }
     }
 
     /**
-     * STOP: switch back to the untouched edit scene and dispose the runtime
-     * scene (objects, GPU data, skinning runs, physics world). Dispose runs
-     * AFTER the switch — a scene must not be the active one while disposing.
+     * PLAY: register every project scene with the engine SceneManager and boot
+     * a fresh runtime session from cached documents. The edit scene stays alive
+     * and untouched in memory. The profiler is play-mode-only, so it spawns here.
      */
-    #exitPlay() {
-        const runtime = this.#runtimeScene
-        this.#runtimeScene = undefined
+    async #enterPlay(fromStartup = false) {
+        this.#documents.set(this.#activeSceneId, this.serialize())
+        this.scene.bindings.scriptLibrary.invalidate()
+        registerDocumentScenes(engine.scenes, this.#project.scenes, {
+            assetBase: ASSET_BASE,
+            scriptLibrary: this.scene.bindings.scriptLibrary,
+            glbCache: this.scene.bindings.glbCache,
+            document: (sceneId) => this.#documents.get(sceneId),
+        })
+        engine.saves.configure({
+            projectId: this.#project.id,
+            projectVersion: '1',
+            store: new IndexedDbSaveStore(this.#project.id),
+        })
+        const sceneId = fromStartup
+            ? this.#project.startupScene
+            : this.#activeSceneId
+        await engine.scenes.change(sceneId)
+        this.#mode = 'play'
+        Profiler.spawn()
+        this.scene.cameraRig.detach()
+        this.#gizmo.hide()
+        this.#ui.setMode('play')
+        this.#updateStatus()
+    }
+
+    async #exitPlay() {
+        await engine.scenes.clear()
+        engine.session.clear()
         this.#mode = 'edit'
         Profiler.despawn()
-        engine.scene = undefined
         engine.scene = this.scene
+        renderer.applySceneEnvironment(this.scene.environment)
         this.scene.cameraRig.attach()
         this.#ui.setMode('edit')
-        engine.render()
-        runtime?.dispose()
         this.#refreshAll()
         this.#updateStatus()
     }
@@ -604,7 +669,13 @@ export class EditorApp {
 
     async setSkybox(skybox: TSkyboxJson | null): Promise<void> {
         try {
-            await applySkybox(skybox, this.scene.bindings, ASSET_BASE)
+            await applySkybox(
+                skybox,
+                this.scene.bindings,
+                ASSET_BASE,
+                this.scene
+            )
+            this.#dirty = true
             this.#updateStatus('skybox updated', true)
         } catch (error) {
             console.error('wheezy editor: skybox update failed', error)
@@ -704,22 +775,22 @@ export class EditorApp {
         }
     }
 
-    /** writes the serialized document to `project/scenes/<name>.wheezy.json` */
+    /** writes the active document to its manifest path */
     async save(): Promise<boolean> {
-        if (this.#mode !== 'edit') {
-            return false
-        }
+        if (this.#mode !== 'edit' || !this.#project) return false
+        const entry = this.#project.scenes.find(
+            (scene) => scene.id === this.#activeSceneId
+        )
+        if (!entry) return false
         const document = this.serialize()
-        const name = document.meta.name || 'untitled'
+        document.meta.name = entry.name
         try {
-            const response = await fetch(
-                `/project/scenes/${encodeURIComponent(name)}.wheezy.json`,
-                {
-                    method: 'PUT',
-                    headers: { 'content-type': 'application/json' },
-                    body: JSON.stringify(document, null, 2),
-                }
-            )
+            const path = entry.path.split('/').map(encodeURIComponent).join('/')
+            const response = await fetch(`/project/${path}`, {
+                method: 'PUT',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(document, null, 2),
+            })
             if (!response.ok) {
                 this.#updateStatus(
                     `save FAILED (HTTP ${response.status})`,
@@ -727,29 +798,252 @@ export class EditorApp {
                 )
                 return false
             }
+            this.#documents.set(entry.id, document)
+            this.#dirty = false
         } catch (error) {
             this.#updateStatus(`save FAILED (${String(error)})`, true)
             return false
         }
-        this.#updateStatus(`saved ${name}`, true)
+        this.#updateStatus(`saved ${entry.name}`, true)
         return true
     }
 
+    async saveProject(): Promise<boolean> {
+        if (!this.#project) return false
+        try {
+            const response = await fetch(`${ASSET_BASE}${PROJECT_FILE}`, {
+                method: 'PUT',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(this.#project, null, 2),
+            })
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            return true
+        } catch (error) {
+            this.#updateStatus(`project save FAILED (${String(error)})`, true)
+            return false
+        }
+    }
+
+    async saveAll() {
+        const saved = await this.save()
+        return (await this.saveProject()) && saved
+    }
+
+    async openScene(sceneId: string): Promise<boolean> {
+        if (
+            this.#mode !== 'edit' ||
+            this.#busy ||
+            sceneId === this.#activeSceneId
+        ) {
+            return sceneId === this.#activeSceneId
+        }
+        const entry = this.#project.scenes.find((scene) => scene.id === sceneId)
+        if (!entry) return false
+        this.#busy = true
+        try {
+            if (this.#dirty && !(await this.save())) return false
+            this.#documents.set(this.#activeSceneId, this.serialize())
+            const document = await this.#fetchDocument(entry)
+            await this.#replaceEditDocument(entry, document)
+            return true
+        } catch (error) {
+            this.#updateStatus(`scene open FAILED (${String(error)})`, true)
+            return false
+        } finally {
+            this.#busy = false
+        }
+    }
+
+    async #withActiveScene<T>(
+        sceneId: string,
+        action: () => Promise<T>
+    ): Promise<T | undefined> {
+        if (this.#mode !== 'edit') return undefined
+        if (
+            sceneId !== this.#activeSceneId &&
+            !(await this.openScene(sceneId))
+        ) {
+            return undefined
+        }
+        return action()
+    }
+
+    async createScene(name?: string): Promise<string | null> {
+        if (this.#mode !== 'edit') return null
+        const sceneName =
+            name ??
+            (await showTextDialog({
+                title: 'New scene',
+                label: 'Scene name',
+                value: 'Scene',
+            }))
+        if (!sceneName?.trim()) return null
+        const id = createProjectSceneId(
+            sceneName,
+            this.#project.scenes.map((scene) => scene.id)
+        )
+        const document: ISceneDocument = {
+            format: 'wheezy-scene/3',
+            meta: { name: sceneName, editorVersion: '0.1.0' },
+            assets: {},
+            environment: {
+                skybox: null,
+                ambient: { color: [1, 1, 1], intensity: 1 },
+                exposure: 1,
+                antiAliasing: 'fxaa',
+            },
+            nodes: [],
+        }
+        this.#project.scenes.push({
+            id,
+            name: sceneName,
+            path: `scenes/${id}.wheezy.json`,
+            persistence: 'snapshot',
+        })
+        this.#documents.set(id, document)
+        if (!(await this.saveProject()) || !(await this.openScene(id))) {
+            return null
+        }
+        await this.save()
+        return id
+    }
+
+    async duplicateActiveScene(name?: string): Promise<string | null> {
+        if (this.#mode !== 'edit') return null
+        const sceneName =
+            name ??
+            (await showTextDialog({
+                title: 'Duplicate scene',
+                label: 'Scene name',
+                value: `${this.scene.bindings.documentName} copy`,
+            }))
+        if (!sceneName?.trim()) return null
+        const id = createProjectSceneId(
+            sceneName,
+            this.#project.scenes.map((scene) => scene.id)
+        )
+        const document = duplicateSceneDocument(this.serialize(), sceneName)
+        this.#project.scenes.push({
+            id,
+            name: sceneName,
+            path: `scenes/${id}.wheezy.json`,
+            persistence: 'snapshot',
+        })
+        this.#documents.set(id, document)
+        if (!(await this.saveProject()) || !(await this.openScene(id))) {
+            return null
+        }
+        await this.save()
+        return id
+    }
+
+    async deleteActiveScene(): Promise<boolean> {
+        if (this.#project.scenes.length <= 1 || this.#mode !== 'edit') {
+            return false
+        }
+        const current = this.#project.scenes.find(
+            (scene) => scene.id === this.#activeSceneId
+        )
+        if (!current) return false
+        const confirmed = await showConfirmDialog({
+            title: 'Delete scene',
+            message: `Delete scene '${current.name}' from the project?`,
+            confirmLabel: 'Delete',
+            danger: true,
+        })
+        if (!confirmed) return false
+        const index = this.#project.scenes.indexOf(current)
+        const fallback = this.#project.scenes[index === 0 ? 1 : index - 1]!
+        this.#project.scenes.splice(index, 1)
+        this.#documents.delete(current.id)
+        if (this.#project.startupScene === current.id) {
+            this.#project.startupScene = fallback.id
+        }
+        this.#dirty = false
+        if (!(await this.openScene(fallback.id))) return false
+        return this.saveProject()
+    }
+
+    async setStartupScene(sceneId: string) {
+        if (!this.#project.scenes.some((scene) => scene.id === sceneId)) {
+            return false
+        }
+        this.#project.startupScene = sceneId
+        const saved = await this.saveProject()
+        this.#syncScenesPanel()
+        return saved
+    }
+
+    #syncScenesPanel() {
+        this.#scenes?.refresh(
+            this.#project?.scenes.map((scene) => ({
+                ...scene,
+                active: scene.id === this.#activeSceneId,
+                startup: scene.id === this.#project.startupScene,
+                dirty: scene.id === this.#activeSceneId && this.#dirty,
+            })) ?? []
+        )
+    }
+
+    async #replaceEditDocument(
+        entry: IProjectSceneJson,
+        document: ISceneDocument
+    ) {
+        const roots = this.scene.bindings
+            .nodeEntries()
+            .filter(
+                ([, gameObject]) =>
+                    this.scene.objectManager.getObjectPath(gameObject)
+                        ?.length === 2
+            )
+        for (const [, gameObject] of roots) {
+            this.scene.destroyGameObject(gameObject)
+        }
+        this.scene.bindings.clear()
+        this.scene.environment = undefined
+        this.#activeSceneId = entry.id
+        await applyDocument(this.scene, document, this.scene.bindings, {
+            assetBase: ASSET_BASE,
+        })
+        this.scene.bindings.documentName = entry.name
+        this.commands.clear()
+        this.select(null)
+        this.#dirty = false
+        this.#statusOverride = undefined
+        renderer.applySceneEnvironment(this.scene.environment)
+        window.history.replaceState(
+            null,
+            '',
+            `?scene=${encodeURIComponent(entry.id)}`
+        )
+        this.#refreshAll()
+    }
+
     /**
-     * Compiles the current document into a standalone webapp under
-     * `packages/exports/<name>/` via the dev server's `/__export` route
-     * (the generator runs server-side; the browser only posts the document).
+     * Exports every manifest scene and its referenced assets as a standalone
+     * static webapp via the dev server's `/__export` route.
      */
     async exportScene(): Promise<string | null> {
         if (this.#mode !== 'edit') {
             return null
         }
-        const document = this.serialize()
+        this.#documents.set(this.#activeSceneId, this.serialize())
         try {
+            const documents = Object.fromEntries(
+                await Promise.all(
+                    this.#project.scenes.map(
+                        async (scene) =>
+                            [
+                                scene.id,
+                                await this.#fetchDocument(scene),
+                            ] as const
+                    )
+                )
+            )
             const response = await fetch('/__export', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify(document),
+                body: JSON.stringify({ project: this.#project, documents }),
             })
             if (!response.ok) {
                 this.#updateStatus(
@@ -1392,28 +1686,74 @@ export class EditorApp {
     // ---------- document loading ----------
 
     async #loadBootDocument() {
-        const param =
-            new URLSearchParams(window.location.search).get('scene') ??
-            DEFAULT_SCENE_PATH
+        const param = new URLSearchParams(window.location.search).get('scene')
         try {
-            const response = await fetch(
-                `${ASSET_BASE.replace(/\/$/, '')}/${param}`
-            )
-            if (!response.ok) {
-                if (param === DEFAULT_SCENE_PATH) {
-                    return // no default scene document — start empty
-                }
-                throw new Error(`fetch failed (HTTP ${response.status})`)
+            const manifestResponse = await fetch(`${ASSET_BASE}${PROJECT_FILE}`)
+            if (manifestResponse.ok) {
+                this.#project = normalizeProjectDocument(
+                    (await manifestResponse.json()) as IProjectDocument
+                )
+            } else {
+                const path = param ?? DEFAULT_SCENE_PATH
+                this.#project = createSingleSceneProject(path)
             }
-            const document = (await response.json()) as ISceneDocument
+            const requested = param
+                ? this.#project.scenes.find(
+                      (scene) => scene.id === param || scene.path === param
+                  )
+                : undefined
+            if (param && !requested && manifestResponse.ok) {
+                this.#project = createSingleSceneProject(param)
+            }
+            const entry =
+                requested ??
+                this.#project.scenes.find(
+                    (scene) => scene.id === this.#project.startupScene
+                )!
+            this.#activeSceneId = entry.id
+            let document: ISceneDocument
+            try {
+                document = await this.#fetchDocument(entry)
+            } catch (error) {
+                if (entry.path !== DEFAULT_SCENE_PATH) throw error
+                document = {
+                    format: 'wheezy-scene/3',
+                    meta: { name: entry.name, editorVersion: '0.1.0' },
+                    assets: {},
+                    environment: {},
+                    nodes: [],
+                }
+                this.#documents.set(entry.id, document)
+            }
             await applyDocument(this.scene, document, this.scene.bindings, {
                 assetBase: ASSET_BASE,
+            })
+            this.scene.bindings.documentName = entry.name
+            renderer.applySceneEnvironment(this.scene.environment)
+            engine.saves.configure({
+                projectId: this.#project.id,
+                store: new IndexedDbSaveStore(this.#project.id),
             })
         } catch (error) {
             console.error('wheezy editor: scene load failed', error)
             this.#statusOverride = `scene load FAILED: ${String(error)}`
+        } finally {
+            this.#loaded = true
         }
-        this.#loaded = true
+    }
+
+    async #fetchDocument(entry: IProjectSceneJson) {
+        const cached = this.#documents.get(entry.id)
+        if (cached) return cached
+        const response = await fetch(`${ASSET_BASE}${entry.path}`)
+        if (!response.ok) {
+            throw new Error(
+                `Scene '${entry.id}' fetch failed (HTTP ${response.status})`
+            )
+        }
+        const document = (await response.json()) as ISceneDocument
+        this.#documents.set(entry.id, document)
+        return document
     }
 
     // ---------- refresh plumbing ----------
@@ -1429,6 +1769,13 @@ export class EditorApp {
     }
 
     #onNodesChanged(nodeIds?: string[]) {
+        this.scene.environment ??= {}
+        this.scene.environment.ambientColor = vec3.clone(
+            renderer.ambientLightColor
+        )
+        this.scene.environment.ambientIntensity = renderer.ambientLightIntensity
+        this.scene.environment.exposure = renderer.exposure
+        this.scene.environment.antiAliasing = renderer.antiAliasing
         if (nodeIds) {
             for (const nodeId of nodeIds) {
                 this.#proxies.updateNode(nodeId)
@@ -1508,6 +1855,7 @@ export class EditorApp {
                 this.scene.bindings.nodeEntries().length
             } · selection: ${selectionName}`
         this.#ui.setStatus(message ?? base)
+        this.#syncScenesPanel()
         if (transient) {
             window.setTimeout(() => this.#ui.setStatus(base), 3000)
         }

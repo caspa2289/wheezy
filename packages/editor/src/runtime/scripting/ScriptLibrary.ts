@@ -5,6 +5,15 @@ import {
 } from '@wheezy/engine'
 import { type IScriptAssetJson } from '../document/types'
 
+export interface IScriptModule {
+    default?: unknown
+}
+
+export type TScriptModuleLoader = (
+    assetId: string,
+    asset: IScriptAssetJson
+) => Promise<IScriptModule>
+
 const PROPERTY_KINDS = new Set([
     'number',
     'boolean',
@@ -17,6 +26,11 @@ const PROPERTY_KINDS = new Set([
 export class ScriptLibrary {
     #definitions = new Map<string, Promise<IScriptDefinition>>()
     #revision = 0
+    #moduleLoader?: TScriptModuleLoader
+
+    constructor(moduleLoader?: TScriptModuleLoader) {
+        this.#moduleLoader = moduleLoader
+    }
 
     load(
         assetId: string,
@@ -32,7 +46,10 @@ export class ScriptLibrary {
         let definition = this.#definitions.get(key)
         if (!definition) {
             const url = `${assetBase}${asset.path}?wheezyScript=${this.#revision}`
-            definition = import(url).then((module: { default?: unknown }) => {
+            const modulePromise = this.#moduleLoader
+                ? this.#moduleLoader(assetId, asset)
+                : import(url)
+            definition = modulePromise.then((module: IScriptModule) => {
                 if (typeof module.default !== 'function') {
                     throw new Error(
                         `Script '${asset.path}' must default-export a behavior class`

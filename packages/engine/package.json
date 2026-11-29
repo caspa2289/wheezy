@@ -6,7 +6,8 @@
     "scripts": {
         "test": "bun test",
         "benchmark": "bun benchmark/run.ts",
-        "test:editor": "bun tests/editor-smoke.ts"
+        "test:editor": "bun tests/editor-smoke.ts && bun tests/editor-multiscene-smoke.ts",
+        "test:export:multi": "bun tests/export-multiscene-smoke.ts"
     },
     "keywords": [],
     "author": "caspa2289",

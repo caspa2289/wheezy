@@ -186,12 +186,14 @@ export async function applyComponent(
                     `wheezy editor: model component references unknown glb asset '${json.asset}'`
                 )
             }
-            let preload = bindings.glbCache.get(json.asset)
+            const cacheKey = new URL(
+                context.assetBase + asset.path,
+                document.baseURI
+            ).href
+            let preload = bindings.glbCache.get(cacheKey)
             if (!preload) {
-                preload = await WheezyGLBLoader.loadFromUrl(
-                    context.assetBase + asset.path
-                )
-                bindings.glbCache.set(json.asset, preload)
+                preload = await WheezyGLBLoader.loadFromUrl(cacheKey)
+                bindings.glbCache.set(cacheKey, preload)
             }
             // material factors bake into the GPU params on first draw — they
             // must be set on the preload data BEFORE uploadModel
@@ -375,6 +377,7 @@ export async function applyComponent(
             )
             new ScriptComponent(node, scene.scripts, definition, {
                 asset: json.asset,
+                persistenceId: json.cid ?? crypto.randomUUID(),
                 enabled: json.enabled ?? true,
                 properties: {
                     ...scriptPropertyDefaults(definition),
@@ -569,6 +572,7 @@ export function serializeComponents(
     for (const script of gameObject.getComponents(EntityTypes.script)) {
         out.push({
             type: 'script',
+            cid: script.persistenceId,
             asset: script.asset ?? '',
             enabled: script.enabled,
             properties: structuredClone(script.properties),

@@ -3,7 +3,12 @@ import {
     type IEngine,
     type IRenderer,
     type IAudioManager,
+    type ISceneManager,
+    type ISaveManager,
 } from '../../types'
+import { SceneManager } from '../SceneManager'
+import { GameSession } from '../GameSession'
+import { SaveManager } from '../SaveManager'
 import { Renderer } from '../Renderer'
 import { Profiler } from '../Profiler'
 import { clearEngineGlobals, setSceneGlobal } from '../globals'
@@ -11,12 +16,29 @@ import { AudioManager } from '../audio'
 
 export class Engine implements IEngine {
     readonly audio: IAudioManager = new AudioManager()
+    readonly session = new GameSession()
+    readonly scenes: ISceneManager
+    readonly saves: ISaveManager
     #renderer!: IRenderer
     #resizeObserver?: ResizeObserver
     #prevFrameTime = 0
     #frameHandle?: number
     #scene?: IScene
     #disposed = false
+
+    constructor() {
+        this.scenes = new SceneManager({
+            get scene() {
+                return undefined
+            },
+            setScene: (scene) => {
+                this.scene = scene
+            },
+        })
+        this.saves = new SaveManager(this.scenes, this.session, {
+            projectId: 'wheezy',
+        })
+    }
 
     public async initRenderer(canvas: HTMLCanvasElement) {
         this.#renderer = new Renderer({ canvas })
@@ -57,7 +79,9 @@ export class Engine implements IEngine {
         }
         this.#scene?.audio.deactivate()
         this.#scene = scene
+        this.#prevFrameTime = 0
         if (scene) {
+            this.renderer.applySceneEnvironment(scene.environment)
             scene.camera.resize(
                 this.renderer.context.canvas.width,
                 this.renderer.context.canvas.height
@@ -93,7 +117,7 @@ export class Engine implements IEngine {
     }
 
     public render(time = 0) {
-        if (this.#disposed || !this.scene) {
+        if (this.#disposed) {
             return
         }
         if (this.#frameHandle === undefined) {
@@ -103,6 +127,10 @@ export class Engine implements IEngine {
             })
         }
 
+        if (!this.scene) {
+            this.#prevFrameTime = 0
+            return
+        }
         const frameDelta = time - this.#prevFrameTime
         const dtSeconds =
             this.#prevFrameTime && frameDelta > 0 ? frameDelta / 1000 : 0
@@ -124,11 +152,13 @@ export class Engine implements IEngine {
             this.#frameHandle = undefined
         }
         const scene = this.#scene
-        this.scene = undefined
-        scene?.dispose()
+        const managed = this.scenes.active === scene
+        this.scenes.dispose()
+        if (!managed) scene?.dispose()
         this.#resizeObserver?.disconnect()
         this.#resizeObserver = undefined
         this.audio.dispose()
+        this.session.clear()
         this.#renderer.dispose()
         Profiler.despawn()
         clearEngineGlobals(this)

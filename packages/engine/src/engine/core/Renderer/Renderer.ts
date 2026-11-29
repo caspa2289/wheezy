@@ -4,6 +4,7 @@ import {
     type IRenderer,
     type IRendererProps,
     type IScene,
+    type ISceneEnvironment,
     type ISkin,
     RENDER_OUTPUT_SOURCES,
     type TAntiAliasing,
@@ -166,6 +167,20 @@ export class Renderer implements IRenderer {
 
     public async setDefaultSkyBoxTexture() {
         await this.#environment.setDefaultSkyBoxTexture()
+    }
+
+    public applySceneEnvironment(environment?: ISceneEnvironment) {
+        this.ambientLightColor = environment?.ambientColor
+            ? vec3.clone(environment.ambientColor)
+            : vec3.create(1, 1, 1)
+        this.ambientLightIntensity = environment?.ambientIntensity ?? 1
+        this.exposure = environment?.exposure ?? 1
+        this.antiAliasing = environment?.antiAliasing ?? 'fxaa'
+        if (environment?.skyboxBitmaps) {
+            this.setSkyBoxTexture(environment.skyboxBitmaps)
+        } else {
+            void this.setDefaultSkyBoxTexture()
+        }
     }
 
     public setSkyBoxTexture(bitmaps: TSkyboxBitmaps) {

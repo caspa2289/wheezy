@@ -16,6 +16,7 @@ export class ScriptComponent
 {
     readonly definition: IScriptDefinition
     readonly asset?: string
+    readonly persistenceId?: string
     enabled: boolean
     readonly properties: Record<string, TScriptPropertyValue>
     resolveNode: IScriptComponent['resolveNode']
@@ -31,6 +32,7 @@ export class ScriptComponent
         super(parent, EntityTypes.script)
         this.definition = definition
         this.asset = options?.asset
+        this.persistenceId = options?.persistenceId
         this.enabled = options?.enabled ?? true
         this.properties = { ...(options?.properties ?? {}) }
         this.resolveNode = options?.resolveNode ?? (() => undefined)

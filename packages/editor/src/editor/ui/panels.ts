@@ -1,4 +1,4 @@
-export type PanelName = 'hierarchy' | 'assets' | 'inspector'
+export type PanelName = 'hierarchy' | 'scenes' | 'assets' | 'inspector'
 
 interface PanelLayoutEntry {
     left: number
@@ -17,8 +17,8 @@ interface PanelLayoutOptions {
     onStatus: (message: string) => void
 }
 
-const STORAGE_KEY = 'wheezy-editor-layout-v1'
-const PANEL_NAMES: PanelName[] = ['hierarchy', 'assets', 'inspector']
+const STORAGE_KEY = 'wheezy-editor-layout-v2'
+const PANEL_NAMES: PanelName[] = ['hierarchy', 'scenes', 'assets', 'inspector']
 
 export class PanelLayoutController {
     #document: Document
@@ -277,7 +277,7 @@ export class PanelLayoutController {
     #defaults(): PanelLayout {
         const width = this.#window.innerWidth
         const height = this.#window.innerHeight
-        const leftHeight = Math.max(160, (height - 102) / 2)
+        const leftHeight = Math.max(160, (height - 102) / 3)
         return {
             hierarchy: {
                 left: 0,
@@ -288,12 +288,21 @@ export class PanelLayoutController {
                 visible: true,
                 detached: false,
             },
-            assets: {
+            scenes: {
                 left: 0,
                 top: 72 + leftHeight,
                 width: 240,
-                height: Math.max(160, height - 94 - leftHeight),
+                height: leftHeight,
                 z: 21,
+                visible: true,
+                detached: false,
+            },
+            assets: {
+                left: 0,
+                top: 72 + leftHeight * 2,
+                width: 240,
+                height: Math.max(160, height - 94 - leftHeight * 2),
+                z: 22,
                 visible: true,
                 detached: false,
             },
@@ -302,7 +311,7 @@ export class PanelLayoutController {
                 top: 72,
                 width: 280,
                 height: Math.max(160, height - 94),
-                z: 22,
+                z: 23,
                 visible: true,
                 detached: false,
             },

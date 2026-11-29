@@ -10,7 +10,10 @@ interface IScriptRecord {
     component: IScriptComponent
     instance?: IScriptBehavior
     started: boolean
+    activated: boolean
     failed: boolean
+    hasState: boolean
+    state?: unknown
 }
 
 const cloneValue = (value: TScriptPropertyValue): TScriptPropertyValue =>
@@ -24,13 +27,23 @@ export class ScriptSystem implements IScriptSystem {
     #recordsByComponent = new Map<IScriptComponent, IScriptRecord>()
     #updating = false
     #mutated = false
+    #active = false
+    #activationContext: { data?: unknown; resumed: boolean } = {
+        resumed: false,
+    }
 
     constructor(scene: IScene) {
         this.#scene = scene
     }
 
     register(component: IScriptComponent) {
-        const record = { component, started: false, failed: false }
+        const record = {
+            component,
+            started: false,
+            activated: false,
+            failed: false,
+            hasState: false,
+        }
         this.#records.push(record)
         this.#recordsByComponent.set(component, record)
     }
@@ -51,6 +64,44 @@ export class ScriptSystem implements IScriptSystem {
 
     instanceOf(component: IScriptComponent) {
         return this.#recordsByComponent.get(component)?.instance
+    }
+
+    setState(component: IScriptComponent, state: unknown) {
+        const record = this.#recordsByComponent.get(component)
+        if (!record) {
+            return
+        }
+        record.state = state
+        record.hasState = true
+        if (record.instance) {
+            record.instance.loadState?.(state)
+        }
+    }
+
+    activate(context: { data?: unknown; resumed: boolean }) {
+        this.#active = true
+        this.#activationContext = context
+        for (const record of [...this.#records]) {
+            if (record.failed || !record.component.enabled) {
+                continue
+            }
+            if (!record.instance && !this.#instantiate(record)) {
+                continue
+            }
+            try {
+                this.#start(record)
+                this.#activate(record)
+            } catch (error) {
+                this.#fail(record, error)
+            }
+        }
+    }
+
+    deactivate() {
+        this.#active = false
+        for (const record of this.#records) {
+            this.#deactivate(record)
+        }
     }
 
     update(dt: number) {
@@ -76,13 +127,11 @@ export class ScriptSystem implements IScriptSystem {
                 }
                 const instance = record.instance!
                 try {
-                    if (!record.started) {
-                        record.started = true
-                        instance.onStart?.()
-                        if (!this.#recordsByComponent.has(component)) {
-                            continue
-                        }
+                    this.#start(record)
+                    if (!this.#recordsByComponent.has(component)) {
+                        continue
                     }
+                    this.#activate(record)
                     instance.onUpdate?.(dt)
                 } catch (error) {
                     this.#fail(record, error)
@@ -104,6 +153,7 @@ export class ScriptSystem implements IScriptSystem {
     }
 
     dispose() {
+        this.#active = false
         for (let i = this.#records.length - 1; i >= 0; i--) {
             this.#destroy(this.#records[i]!)
         }
@@ -153,6 +203,9 @@ export class ScriptSystem implements IScriptSystem {
                     resolved
             }
             record.instance = instance
+            if (record.hasState) {
+                instance.loadState?.(record.state)
+            }
             return true
         } catch (error) {
             this.#fail(record, error)
@@ -160,7 +213,44 @@ export class ScriptSystem implements IScriptSystem {
         }
     }
 
+    #start(record: IScriptRecord) {
+        if (record.started || !record.instance) {
+            return
+        }
+        record.started = true
+        record.instance.onStart?.()
+    }
+
+    #activate(record: IScriptRecord) {
+        if (
+            !this.#active ||
+            record.activated ||
+            !record.started ||
+            !record.instance
+        ) {
+            return
+        }
+        record.activated = true
+        record.instance.onSceneActivate?.(this.#activationContext)
+    }
+
+    #deactivate(record: IScriptRecord) {
+        if (!record.activated) {
+            return
+        }
+        record.activated = false
+        try {
+            record.instance?.onSceneDeactivate?.()
+        } catch (error) {
+            console.error(
+                `Wheezy script '${this.#label(record.component)}' onSceneDeactivate failed`,
+                error
+            )
+        }
+    }
+
     #destroy(record: IScriptRecord) {
+        this.#deactivate(record)
         if (!record.started || !record.instance) {
             return
         }

@@ -23,16 +23,23 @@ export interface IScriptBehavior {
     scene: IScene
     onStart?: () => void
     onUpdate?: (dtSeconds: number) => void
+    onSceneActivate?: (context: { data?: unknown; resumed: boolean }) => void
+    onSceneDeactivate?: () => void
+    saveState?: () => unknown
+    loadState?: (state: unknown) => void
     onDestroy?: () => void
 }
 
 export interface IScriptDefinition {
     new (): object
     readonly properties?: Record<string, IScriptPropertyDefinition>
+    readonly stateVersion?: number
+    readonly migrateState?: (state: unknown, fromVersion: number) => unknown
 }
 
 export interface IScriptComponentOptions {
     asset?: string
+    persistenceId?: string
     enabled?: boolean
     properties?: Record<string, TScriptPropertyValue>
     resolveNode?: (nodeId: string) => IGameObject | undefined
@@ -41,6 +48,7 @@ export interface IScriptComponentOptions {
 export interface IScriptComponent extends IComponent<EntityTypes.script> {
     readonly definition: IScriptDefinition
     readonly asset?: string
+    readonly persistenceId?: string
     enabled: boolean
     readonly properties: Record<string, TScriptPropertyValue>
     readonly behavior?: IScriptBehavior
@@ -52,6 +60,9 @@ export interface IScriptSystem {
     register: (component: IScriptComponent) => void
     unregister: (component: IScriptComponent) => void
     instanceOf: (component: IScriptComponent) => IScriptBehavior | undefined
+    setState: (component: IScriptComponent, state: unknown) => void
+    activate: (context: { data?: unknown; resumed: boolean }) => void
+    deactivate: () => void
     update: (dt: number) => void
     dispose: () => void
 }

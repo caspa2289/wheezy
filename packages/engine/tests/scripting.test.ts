@@ -60,4 +60,43 @@ describe('script system', () => {
         expect(calls).toEqual(['first', 'first', 'second'])
         system.dispose()
     })
+
+    test('restores script state before start and preserves it across activation', () => {
+        const calls: string[] = []
+        class Stateful {
+            value = 0
+            loadState(state: unknown) {
+                this.value = (state as { value: number }).value
+                calls.push(`load:${this.value}`)
+            }
+            onStart() {
+                calls.push(`start:${this.value}`)
+            }
+            onSceneActivate({ resumed }: { resumed: boolean }) {
+                calls.push(`activate:${resumed}`)
+            }
+            onSceneDeactivate() {
+                calls.push('deactivate')
+            }
+        }
+        const system = new ScriptSystem({} as IScene)
+        const component = new ScriptComponent(
+            new GameObject(),
+            system,
+            Stateful
+        )
+        system.setState(component, { value: 42 })
+        system.activate({ resumed: false })
+        system.deactivate()
+        system.activate({ resumed: true })
+
+        expect(calls).toEqual([
+            'load:42',
+            'start:42',
+            'activate:false',
+            'deactivate',
+            'activate:true',
+        ])
+        system.dispose()
+    })
 })

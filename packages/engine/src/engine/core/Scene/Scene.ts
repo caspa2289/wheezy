@@ -11,6 +11,7 @@ import {
     type ISamplerStorage,
     type IScene,
     type ISceneProps,
+    type ISceneEnvironment,
     type ISceneUploadModelProps,
     type IScriptSystem,
     type ISkin,
@@ -58,6 +59,7 @@ export class Scene implements IScene {
     readonly physics: IPhysicsSystem = new PhysicsSystem()
     readonly scripts: IScriptSystem = new ScriptSystem(this)
     readonly audio: IAudioSystem
+    environment?: ISceneEnvironment
     /** per-frame gizmo hooks run by the renderer — empty by default; consumers opt in (e.g. the editor runtime's registerDefaultGizmos) */
     gizmoSyncers: Array<(scene: IScene) => void> = []
     /** hooks run when a light is destroyed, releasing outside-owned per-light parts (e.g. gizmo markers) */
@@ -209,7 +211,7 @@ export class Scene implements IScene {
      * included), releases the scene's renderer-side GPU resources and
      * storages, and disposes physics, animation, scripting and audio. The
      * scene must not be the active `engine.scene` while disposing — switch
-     * scenes first (`engine.scene = undefined` kills the rAF chain).
+     * scenes first. The frame scheduler may continue with no active scene.
      */
     public dispose() {
         for (const content of [
@@ -285,6 +287,14 @@ export class Scene implements IScene {
             }
             component.destroy()
         }
+    }
+
+    public activate(context: { data?: unknown; resumed: boolean }) {
+        this.scripts.activate(context)
+    }
+
+    public deactivate() {
+        this.scripts.deactivate()
     }
 
     public onRender(_: number) {

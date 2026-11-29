@@ -1,6 +1,11 @@
 import page from './index.html'
-import { exportApp } from './scripts/export-core'
+import {
+    exportApp,
+    exportProject,
+    type TProjectDocuments,
+} from './scripts/export-core'
 import type { ISceneDocument } from './src/runtime/document/types'
+import type { IProjectDocument } from './src/runtime/project/types'
 import { createScript, openScriptInIde } from './scripts/script-tools'
 
 const transpiler = new Bun.Transpiler({ loader: 'ts' })
@@ -56,19 +61,32 @@ const server = Bun.serve({
             Response.json(
                 await listFiles(import.meta.dir + '/project/prefabs')
             ),
-        // compiles the POSTed scene document into a standalone webapp under
-        // packages/exports/<name>/ (the File menu's Export project action)
+        // exports a posted project (or a legacy single scene document) as a
+        // standalone static webapp under packages/exports/<name>/
         '/__export': async (req) => {
             if (req.method !== 'POST') {
                 return new Response('POST only', { status: 405 })
             }
             try {
-                const document = (await req.json()) as ISceneDocument
-                const result = await exportApp(
-                    document,
-                    projectDir,
-                    import.meta.dir + '/../exports'
-                )
+                const body = (await req.json()) as
+                    | ISceneDocument
+                    | {
+                          project: IProjectDocument
+                          documents: TProjectDocuments
+                      }
+                const result =
+                    'project' in body
+                        ? await exportProject(
+                              body.project,
+                              body.documents,
+                              projectDir,
+                              import.meta.dir + '/../exports'
+                          )
+                        : await exportApp(
+                              body,
+                              projectDir,
+                              import.meta.dir + '/../exports'
+                          )
                 return Response.json(result)
             } catch (error) {
                 return new Response(String(error), { status: 500 })

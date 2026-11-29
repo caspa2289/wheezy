@@ -567,6 +567,9 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
                     `new ScriptComponent(${varName}, scene.scripts, ${script.alias} as unknown as IScriptDefinition, {`
                 )
                 nodeBody(`    asset: ${str(json.asset)},`)
+                if (json.cid) {
+                    nodeBody(`    persistenceId: ${str(json.cid)},`)
+                }
                 nodeBody(`    enabled: ${json.enabled ?? true},`)
                 nodeBody(
                     `    properties: ${JSON.stringify(json.properties ?? {})},`

@@ -101,7 +101,8 @@ export function serializeScene(
         collect(scene, bindings, childContent.gameObject, null, exclude, nodes)
     })
 
-    const ambient = renderer.ambientLightColor
+    const ambient =
+        scene.environment?.ambientColor ?? renderer.ambientLightColor
     const ambientColor: TVec3Json = [ambient[0]!, ambient[1]!, ambient[2]!]
 
     return {
@@ -115,10 +116,13 @@ export function serializeScene(
             skybox: bindings.skybox ? structuredClone(bindings.skybox) : null,
             ambient: {
                 color: ambientColor,
-                intensity: renderer.ambientLightIntensity,
+                intensity:
+                    scene.environment?.ambientIntensity ??
+                    renderer.ambientLightIntensity,
             },
-            exposure: renderer.exposure,
-            antiAliasing: renderer.antiAliasing,
+            exposure: scene.environment?.exposure ?? renderer.exposure,
+            antiAliasing:
+                scene.environment?.antiAliasing ?? renderer.antiAliasing,
         },
         nodes,
     }

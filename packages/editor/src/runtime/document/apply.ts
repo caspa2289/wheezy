@@ -31,7 +31,7 @@ const CUBEMAP_FACES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'] as const
 
 /**
  * Instantiates a normalized scene document into a live scene: fills the
- * bindings' asset registry, applies the environment onto the renderer,
+ * bindings' asset registry, records the environment on the scene for activation,
  * then creates the nodes IN DOCUMENT ORDER (parents before children — the
  * loader throws on a forward parent reference).
  *
@@ -54,7 +54,7 @@ export async function applyDocument(
         bindings.documentName = document.meta.name
     }
 
-    await applyEnvironment(document.environment, bindings, assetBase)
+    await applyEnvironment(scene, document.environment, bindings, assetBase)
 
     for (const nodeJson of document.nodes ?? []) {
         if (bindings.gameObjectByNodeId(nodeJson.id)) {
@@ -131,6 +131,7 @@ export async function instantiateNode(
 }
 
 async function applyEnvironment(
+    scene: IScene,
     environment: IEnvironmentJson | undefined,
     bindings: DocumentBindings,
     assetBase: string
@@ -139,48 +140,69 @@ async function applyEnvironment(
         return
     }
     if (environment.ambient) {
-        renderer.ambientLightColor = vec3.create(
+        scene.environment ??= {}
+        scene.environment.ambientColor = vec3.create(
             environment.ambient.color[0],
             environment.ambient.color[1],
             environment.ambient.color[2]
         )
-        renderer.ambientLightIntensity = environment.ambient.intensity
+        scene.environment.ambientIntensity = environment.ambient.intensity
     }
     if (environment.exposure !== undefined) {
-        renderer.exposure = environment.exposure
+        scene.environment ??= {}
+        scene.environment.exposure = environment.exposure
     }
     if (environment.antiAliasing) {
-        renderer.antiAliasing = environment.antiAliasing
+        scene.environment ??= {}
+        scene.environment.antiAliasing = environment.antiAliasing
     }
     if (environment.skybox !== undefined) {
-        await applySkybox(environment.skybox, bindings, assetBase)
+        await applySkybox(environment.skybox, bindings, assetBase, scene, false)
     }
 }
 
 export async function applySkybox(
     skybox: TSkyboxJson | null,
     bindings: DocumentBindings,
-    assetBase: string
+    assetBase: string,
+    scene?: IScene,
+    applyRenderer = true
 ) {
     if (!skybox) {
         bindings.skybox = null
-        await renderer.setDefaultSkyBoxTexture()
+        if (scene) {
+            scene.environment ??= {}
+            scene.environment.skyboxBitmaps = null
+        }
+        if (applyRenderer) {
+            await renderer.setDefaultSkyBoxTexture()
+        }
         return
     }
     if (skybox.mode === 'color') {
-        renderer.setSkyBoxTexture(
-            await createSolidSkybox(vec3.create(...skybox.color))
-        )
+        const bitmaps = await createSolidSkybox(vec3.create(...skybox.color))
+        if (scene) {
+            scene.environment ??= {}
+            scene.environment.skyboxBitmaps = bitmaps
+        }
+        if (applyRenderer) {
+            renderer.setSkyBoxTexture(bitmaps)
+        }
         bindings.skybox = structuredClone(skybox)
         return
     }
     if (skybox.mode === 'gradient') {
-        renderer.setSkyBoxTexture(
-            await createGradientSkybox(
-                vec3.create(...skybox.topColor),
-                vec3.create(...skybox.bottomColor)
-            )
+        const bitmaps = await createGradientSkybox(
+            vec3.create(...skybox.topColor),
+            vec3.create(...skybox.bottomColor)
         )
+        if (scene) {
+            scene.environment ??= {}
+            scene.environment.skyboxBitmaps = bitmaps
+        }
+        if (applyRenderer) {
+            renderer.setSkyBoxTexture(bitmaps)
+        }
         bindings.skybox = structuredClone(skybox)
         return
     }
@@ -206,6 +228,12 @@ export async function applySkybox(
             return createImageBitmap(await response.blob())
         })
     )
-    renderer.setSkyBoxTexture(bitmaps as TSkyboxBitmaps)
+    if (scene) {
+        scene.environment ??= {}
+        scene.environment.skyboxBitmaps = bitmaps as TSkyboxBitmaps
+    }
+    if (applyRenderer) {
+        renderer.setSkyBoxTexture(bitmaps as TSkyboxBitmaps)
+    }
     bindings.skybox = { mode: 'cubemap', asset: skybox.asset }
 }

@@ -1,0 +1,19 @@
+{
+    "format": "wheezy-project/1",
+    "id": "wheezy-editor-project",
+    "startupScene": "default",
+    "scenes": [
+        {
+            "id": "default",
+            "name": "default",
+            "path": "scenes/default.wheezy.json",
+            "persistence": "snapshot"
+        },
+        {
+            "id": "fixture",
+            "name": "fixture",
+            "path": "scenes/fixture.wheezy.json",
+            "persistence": "snapshot"
+        }
+    ]
+}

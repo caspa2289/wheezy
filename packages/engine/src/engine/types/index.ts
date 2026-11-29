@@ -23,6 +23,9 @@ export * from './core/animation'
 export * from './core/physics'
 export * from './core/scripting'
 export * from './core/audio'
+export * from './core/SceneManager'
+export * from './core/GameSession'
+export * from './core/SaveManager'
 
 //FIXME: move this somewhere else
 export interface IPreloadMesh {

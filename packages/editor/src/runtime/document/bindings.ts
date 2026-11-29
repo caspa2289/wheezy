@@ -28,8 +28,8 @@ import { type TAssetJson, type TComponentJson, type TSkyboxJson } from './types'
 export class DocumentBindings {
     readonly assets = new Map<string, TAssetJson>()
     /**
-     * parsed GLB preload data shared across applies/undos (keyed by asset
-     * id) — an undo of a model delete must not re-fetch and re-parse the
+     * parsed GLB preload data shared across applies/undos (keyed by canonical
+     * asset URL) — an undo of a model delete must not re-fetch and re-parse the
      * (potentially huge) file. Play mode passes the EDITOR's cache in, so
      * entering play re-uploads to the GPU but never re-parses.
      */
@@ -44,6 +44,21 @@ export class DocumentBindings {
     ) {
         this.glbCache = glbCache ?? new Map()
         this.scriptLibrary = scriptLibrary ?? new ScriptLibrary()
+    }
+
+    clear() {
+        this.assets.clear()
+        this.skybox = null
+        this.documentName = 'untitled'
+        this.#nodeIds.clear()
+        this.#goByNodeId.clear()
+        this.#modelAssets.clear()
+        this.#audioAssets.clear()
+        this.#modelRoots.clear()
+        this.#assetOwned.clear()
+        this.#settings.clear()
+        this.#controllers.clear()
+        this.#activeCamera = undefined
     }
 
     #nodeIds = new Map<EntityID, string>()

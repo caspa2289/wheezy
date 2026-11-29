@@ -2,7 +2,7 @@ import { type TBodyType, type TScriptPropertyValue } from '@wheezy/engine'
 
 /**
  * The editor-owned scene meta-format (`*.wheezy.json`, currently
- * `wheezy-scene/2`; version 1 documents are normalized on load). The engine never
+ * `wheezy-scene/3`; versions 1 and 2 are normalized on load). The engine never
  * sees it — the runtime library loads it into live Scenes (edit sessions,
  * play mode and exported standalone apps all consume the same document).
  *
@@ -16,8 +16,8 @@ import { type TBodyType, type TScriptPropertyValue } from '@wheezy/engine'
  * - angles are authored DEGREES (spot cutoff, camera fov).
  */
 
-export const SCENE_FORMAT = 'wheezy-scene/2'
-export const LEGACY_SCENE_FORMAT = 'wheezy-scene/1'
+export const SCENE_FORMAT = 'wheezy-scene/3'
+export const LEGACY_SCENE_FORMATS = ['wheezy-scene/1', 'wheezy-scene/2']
 export const PREFAB_FORMAT = 'wheezy-prefab/1'
 export const EDITOR_VERSION = '0.1.0'
 
@@ -196,6 +196,8 @@ export interface ICharacterControllerComponentJson {
 
 export interface IScriptComponentJson {
     type: 'script'
+    /** stable id used by runtime save states */
+    cid?: string
     asset: string
     enabled?: boolean
     properties?: Record<string, TScriptPropertyValue>
@@ -274,10 +276,10 @@ export function normalizeSceneDocument(
     if (document.format === SCENE_FORMAT) {
         return document
     }
-    if (document.format === LEGACY_SCENE_FORMAT) {
+    if (LEGACY_SCENE_FORMATS.includes(document.format)) {
         return { ...document, format: SCENE_FORMAT }
     }
     throw new Error(
-        `wheezy editor: unsupported scene format '${document.format}' (expected '${SCENE_FORMAT}' or '${LEGACY_SCENE_FORMAT}')`
+        `wheezy editor: unsupported scene format '${document.format}' (expected '${SCENE_FORMAT}' or a supported legacy format)`
     )
 }

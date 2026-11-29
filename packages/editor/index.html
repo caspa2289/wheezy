@@ -26,6 +26,7 @@
             body.ed-playing #editor-toolbar,
             body.ed-playing #editor-tools,
             body.ed-playing #editor-hierarchy-panel,
+            body.ed-playing #editor-scenes-panel,
             body.ed-playing #editor-assets-panel,
             body.ed-playing #editor-inspector,
             body.ed-playing #editor-status {
@@ -203,6 +204,39 @@
                 text-transform: uppercase;
                 letter-spacing: 0.08em;
                 font-size: 10px;
+            }
+            .ed-panel,
+            .ed-panel *,
+            .ed-menu,
+            .ed-modal {
+                scrollbar-width: thin;
+                scrollbar-color: rgba(138, 143, 152, 0.38) transparent;
+            }
+            .ed-panel::-webkit-scrollbar,
+            .ed-panel *::-webkit-scrollbar,
+            .ed-menu::-webkit-scrollbar,
+            .ed-modal::-webkit-scrollbar {
+                width: 6px;
+                height: 6px;
+            }
+            .ed-panel::-webkit-scrollbar-track,
+            .ed-panel *::-webkit-scrollbar-track,
+            .ed-menu::-webkit-scrollbar-track,
+            .ed-modal::-webkit-scrollbar-track {
+                background: transparent;
+            }
+            .ed-panel::-webkit-scrollbar-thumb,
+            .ed-panel *::-webkit-scrollbar-thumb,
+            .ed-menu::-webkit-scrollbar-thumb,
+            .ed-modal::-webkit-scrollbar-thumb {
+                background: rgba(138, 143, 152, 0.38);
+                border-radius: 6px;
+            }
+            .ed-panel::-webkit-scrollbar-thumb:hover,
+            .ed-panel *::-webkit-scrollbar-thumb:hover,
+            .ed-menu::-webkit-scrollbar-thumb:hover,
+            .ed-modal::-webkit-scrollbar-thumb:hover {
+                background: rgba(138, 143, 152, 0.58);
             }
             .ed-body {
                 padding: 4px 10px 10px;
@@ -503,6 +537,32 @@
             .ed-asset-unregistered .ed-row-name {
                 color: var(--ed-dim);
             }
+            .ed-scene-actions {
+                display: flex;
+                gap: 5px;
+                padding: 0 0 5px;
+            }
+            .ed-scene-actions .ed-btn {
+                flex: 1;
+                justify-content: center;
+                padding: 3px 6px;
+            }
+            .ed-scene-row .ed-icon,
+            .ed-scene-startup {
+                color: var(--ed-accent);
+            }
+            .ed-scene-dirty {
+                color: var(--ed-active);
+            }
+            .ed-scene-startup,
+            .ed-scene-dirty {
+                flex: 0 0 auto;
+            }
+            .ed-modal-message {
+                color: var(--ed-text);
+                line-height: 1.6;
+                user-select: text;
+            }
             .ed-dragging {
                 opacity: 0.5;
             }
@@ -593,6 +653,19 @@
                 </button>
             </div>
             <div class="ed-body" id="editor-hierarchy"></div>
+        </div>
+        <div id="editor-scenes-panel" class="ed-panel">
+            <div class="ed-title ed-panel-title">
+                <span>Scenes</span>
+                <button
+                    class="ed-panel-detach"
+                    data-detach-panel="scenes"
+                    title="Detach or dock Scenes"
+                >
+                    ↗
+                </button>
+            </div>
+            <div class="ed-body" id="editor-scene-list"></div>
         </div>
         <div id="editor-assets-panel" class="ed-panel">
             <div class="ed-title ed-panel-title">

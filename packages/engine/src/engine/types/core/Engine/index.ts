@@ -1,11 +1,17 @@
 import { type IRenderer } from '../Renderer'
 import { type IScene } from '../Scene'
 import { type IAudioManager } from '../audio'
+import type { ISceneManager } from '../SceneManager'
+import type { IGameSession } from '../GameSession'
+import type { ISaveManager } from '../SaveManager'
 
 export interface IEngine {
     scene?: IScene
     renderer: IRenderer
     audio: IAudioManager
+    readonly scenes: ISceneManager
+    readonly session: IGameSession
+    readonly saves: ISaveManager
 
     render: (time?: number) => void
     /** advances and renders the active scene once using seconds; does not schedule a frame */

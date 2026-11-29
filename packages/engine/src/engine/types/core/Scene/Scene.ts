@@ -15,10 +15,25 @@ import { type IAnimationSystem } from '../animation'
 import { type IPhysicsSystem } from '../physics'
 import { type IScriptSystem } from '../scripting'
 import { type IAudioSystem } from '../audio'
+import type { Vec3 } from 'wgpu-matrix'
+import type { TAntiAliasing, TSkyboxBitmaps } from '../Renderer'
+import type {
+    ISceneActivationContext,
+    IScenePersistence,
+} from '../SceneManager'
 import { type ISkin } from '../Mesh'
 
 export interface ISceneUploadModelProps {
     modelData: IModelPreloadData
+}
+
+export interface ISceneEnvironment {
+    ambientColor?: Vec3
+    ambientIntensity?: number
+    exposure?: number
+    antiAliasing?: TAntiAliasing
+    /** null selects the renderer default; undefined leaves it unchanged */
+    skyboxBitmaps?: TSkyboxBitmaps | null
 }
 
 export interface IScene {
@@ -44,6 +59,10 @@ export interface IScene {
     scripts: IScriptSystem
     /** spatial audio director — synchronized after animation and physics */
     audio: IAudioSystem
+    environment?: ISceneEnvironment
+    readonly persistence?: IScenePersistence
+    activate?: (context: ISceneActivationContext) => void
+    deactivate?: () => void
     /**
      * Per-frame gizmo sync hooks, run by the renderer after light world poses
      * resolve and before the traversal (attach/detach/re-pose takes effect

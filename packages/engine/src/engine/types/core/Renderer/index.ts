@@ -1,6 +1,7 @@
 import { type Vec3 } from 'wgpu-matrix'
 import { type IMesh, type ISkin } from '../Mesh'
 import { type IScene } from '../Scene'
+import type { ISceneEnvironment } from '../Scene'
 
 // must stay in sync with the OUT_* constants in lighting.wgsl
 export enum RENDER_OUTPUT_SOURCES {
@@ -74,6 +75,7 @@ export interface IRenderer {
     resize: (width: number, height: number) => void
     setSkyBoxTexture: (bitmaps: TSkyboxBitmaps) => void
     setDefaultSkyBoxTexture: () => Promise<void>
+    applySceneEnvironment: (environment?: ISceneEnvironment) => void
 }
 
 export interface IRendererProps {

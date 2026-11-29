@@ -1,5 +1,5 @@
 {
-    "format": "wheezy-scene/2",
+    "format": "wheezy-scene/3",
     "meta": {
         "name": "default",
         "editorVersion": "0.1.0"
@@ -20,10 +20,18 @@
         "Spinner": {
             "kind": "script",
             "path": "scripts/Spinner.ts"
+        },
+        "default-skybox": {
+            "kind": "cubemap",
+            "basePath": "assets/skyboxes/default/skybox",
+            "format": "jpg"
         }
     },
     "environment": {
-        "skybox": null,
+        "skybox": {
+            "mode": "cubemap",
+            "asset": "default-skybox"
+        },
         "ambient": {
             "color": [1, 1, 1],
             "intensity": 0.35
@@ -97,14 +105,6 @@
                             "metallic": 1,
                             "roughness": 1
                         }
-                    }
-                },
-                {
-                    "type": "script",
-                    "asset": "Spinner",
-                    "enabled": true,
-                    "properties": {
-                        "speed": 5
                     }
                 }
             ]
