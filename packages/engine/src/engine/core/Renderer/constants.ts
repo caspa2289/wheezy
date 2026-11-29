@@ -40,6 +40,9 @@ export const MAX_SPOT_LIGHTS = 128
 export const MAX_SCENE_NODES = 4096
 export const NODE_MATRIX_SIZE = 16 * 4
 export const NODE_MATRICES_BUFFER_SIZE = MAX_SCENE_NODES * NODE_MATRIX_SIZE
+export const NODE_NORMAL_MATRIX_SIZE = 12 * 4
+export const NODE_NORMAL_MATRICES_BUFFER_SIZE =
+    MAX_SCENE_NODES * NODE_NORMAL_MATRIX_SIZE
 // dynamic-offset stride for the per-draw node index
 // (WebGPU min uniform buffer offset alignment)
 export const NODE_INDEX_SLOT_SIZE = 256

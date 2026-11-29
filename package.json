@@ -4,8 +4,10 @@
     "description": "A game engine for the web project",
     "private": true,
     "scripts": {
-        "test": "echo \"Error: no test specified\" && exit 1",
+        "test": "bun test",
         "typecheck": "bun check",
+        "benchmark": "bun packages/engine/benchmark/run.ts",
+        "test:editor": "bun packages/engine/tests/editor-smoke.ts",
         "demo:dev": "bun --hot packages/demos/dev.ts",
         "demo:build": "bun run --filter @wheezy/demos build",
         "editor:dev": "bun --hot packages/editor/dev.ts",

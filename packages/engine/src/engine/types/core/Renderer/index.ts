@@ -44,7 +44,8 @@ export interface IRenderer {
     outputSource: TRenderOutputSource
 
     init: () => Promise<void>
-    render: (dt: number, scene: IScene) => void
+    render: (scene: IScene) => void
+    dispose: () => void
     buildRenderPipeline: (mesh: IMesh, scene: IScene) => void
     /**
      * releases one mesh's renderer-side GPU data and resets its

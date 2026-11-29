@@ -33,8 +33,7 @@ export default class SpatialAudioController {
         this.#pulse = sources[1]
     }
 
-    onUpdate(dt: number) {
-        const seconds = dt * 0.1
+    onUpdate(seconds: number) {
         this.#elapsed += seconds * this.orbitSpeed
         this.#position[0] = Math.cos(this.#elapsed) * 5
         this.#position[1] = -1

@@ -3,6 +3,8 @@ import { type IGameObject } from '../GameObject'
 import { type ISceneTree, type SceneTreePosition } from '../SceneTree'
 
 export interface IObjectManager {
+    /** starts a frame-local world-matrix cache generation */
+    beginFrame: () => void
     addObject: (child: IGameObject, target?: IGameObject) => void
     reparentObject: (child: IGameObject, target?: IGameObject) => void
     destroyObject: (gameObject: IGameObject) => void

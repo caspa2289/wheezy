@@ -72,6 +72,7 @@ export interface IAudioManager {
     unlock: () => Promise<void>
     loadClip: (url: string) => Promise<AudioBuffer>
     onUnlock: (callback: TAudioUnlockCallback) => () => void
+    dispose: () => void
 }
 
 export interface IAudioSystem {

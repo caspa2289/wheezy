@@ -107,7 +107,12 @@ export class AudioSystem implements IAudioSystem {
     }
 
     update() {
-        if (this.#disposed || !this.#listener?.enabled) {
+        if (
+            this.#disposed ||
+            !this.#active ||
+            !this.#enabled ||
+            !this.#listener?.enabled
+        ) {
             return
         }
         this.#listener.updateWorldPose(
@@ -117,7 +122,7 @@ export class AudioSystem implements IAudioSystem {
             )
         )
         for (const source of this.#sources) {
-            if (!source.spatial) {
+            if (!source.spatial || source.state !== 'playing') {
                 continue
             }
             source.updateWorldPose(

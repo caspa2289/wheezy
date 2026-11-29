@@ -6,6 +6,7 @@ import {
     MAX_SPOT_LIGHTS,
     MORPH_WEIGHTS_BUFFER_SIZE,
     NODE_MATRICES_BUFFER_SIZE,
+    NODE_NORMAL_MATRICES_BUFFER_SIZE,
     POINT_LIGHT_BYTESTRIDE,
     SHADOW_DATA_BUFFER_SIZE,
     SKIN_PALETTE_BUFFER_SIZE,
@@ -62,6 +63,8 @@ export class StagingBuffers {
 
     readonly nodeMatrices = new ArrayBuffer(NODE_MATRICES_BUFFER_SIZE)
     readonly nodeMatricesFloats = new Float32Array(this.nodeMatrices)
+    readonly normalMatrices = new ArrayBuffer(NODE_NORMAL_MATRICES_BUFFER_SIZE)
+    readonly normalMatricesFloats = new Float32Array(this.normalMatrices)
 
     readonly skinPalette = new ArrayBuffer(SKIN_PALETTE_BUFFER_SIZE)
     readonly skinPaletteFloats = new Float32Array(this.skinPalette)

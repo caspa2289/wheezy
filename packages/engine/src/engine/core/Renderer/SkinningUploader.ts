@@ -71,6 +71,7 @@ export class SkinningUploader {
     #activeSkins: ISkin[] = []
     #activeSkinSet = new Set<ISkin>()
     #activeMorphs: MorphUploadEntry[] = []
+    #activeMorphPool: MorphUploadEntry[] = []
 
     #nextPaletteJoint = 0
     #nextMorphBlock = 0
@@ -330,15 +331,20 @@ export class SkinningUploader {
         }
     }
 
-    /** per-mesh morph params uniform ({ vertex_count, pad }) */
-    createMeshParamsBuffer(vertexCount: number): GPUBuffer {
+    /** per-mesh morph params uniform ({ vertex_count, target_count }) */
+    createMeshParamsBuffer(
+        vertexCount: number,
+        targetCount: number
+    ): GPUBuffer {
         const buffer = this.#device.createBuffer({
             label: 'morph mesh params buffer',
             size: 16,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
             mappedAtCreation: true,
         })
-        new Uint32Array(buffer.getMappedRange())[0] = vertexCount
+        const params = new Uint32Array(buffer.getMappedRange())
+        params[0] = vertexCount
+        params[1] = targetCount
         buffer.unmap()
         return buffer
     }
@@ -411,10 +417,16 @@ export class SkinningUploader {
             }
         }
         if (entry.morphBase >= 0 && mesh.morphWeights) {
-            this.#activeMorphs.push({
-                weights: mesh.morphWeights,
-                base: entry.morphBase,
-            })
+            const index = this.#activeMorphs.length
+            let active = this.#activeMorphPool[index]
+            if (!active) {
+                active = { weights: mesh.morphWeights, base: entry.morphBase }
+                this.#activeMorphPool.push(active)
+            } else {
+                active.weights = mesh.morphWeights
+                active.base = entry.morphBase
+            }
+            this.#activeMorphs.push(active)
         }
     }
 

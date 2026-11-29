@@ -472,9 +472,14 @@ fn fragment_main(in: VertexOutput) -> @location(0) float4 {
     let coords = vec2i(in.position.xy);
 
     let depth = textureLoad(depth_texture, coords, 0);
-    let albedo = textureLoad(albedo_texture, coords, 0);
     let normal = textureLoad(normal_texture, coords, 0);
     let metallic_roughness = textureLoad(metallic_roughness_texture, coords, 0);
+    let fragment_normal = normalize(normal.xyz);
+    let roughness = geometric_specular_aa(fragment_normal, metallic_roughness.g);
+    if (debug_params.output_type == OUT_DEFAULT && depth >= 1.0) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    let albedo = textureLoad(albedo_texture, coords, 0);
     let emission = textureLoad(emission_texture, coords, 0);
 
     switch(debug_params.output_type) {
@@ -510,14 +515,11 @@ fn fragment_main(in: VertexOutput) -> @location(0) float4 {
             let world_homogeneous = view_params.inverse_view_projection * float4(ndc, 1.0);
             let world_position = world_homogeneous.xyz / world_homogeneous.w;
 
-            let fragment_normal = normalize(normal.xyz);
             // packed material target: occlusion in .r, roughness in .g, metallic in .b
             let metallic = metallic_roughness.b;
             let occlusion = metallic_roughness.r;
-            // roughness with the geometric specular AA floor applied. Computed
-            // once here rather than per light: dpdx/dpdy need uniform control
-            // flow, and the loops below branch on per-light shadow data.
-            let roughness = geometric_specular_aa(fragment_normal, metallic_roughness.g);
+            // Roughness was computed before the background early-out so its
+            // derivatives stay in uniform control flow.
 
             // outgoing radiance, accumulated per light
             var lo = float3(0.0);

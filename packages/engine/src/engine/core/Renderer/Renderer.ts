@@ -39,6 +39,7 @@ const scratchInverseViewProjection = mat4.create()
 const scratchCameraWorld = mat4.create()
 const scratchCameraView = mat4.create()
 const scratchCameraPosition = vec3.create()
+const scratchShadowViewProjection = mat4.create()
 
 /**
  * Renderer orchestration: owns the subsystem instances, wires the two
@@ -122,7 +123,6 @@ export class Renderer implements IRenderer {
             device,
             this.#layouts,
             this.#pipelines,
-            this.#environment,
             this.#skinning
         )
         this.#traversal = new SceneTraversal(
@@ -160,14 +160,16 @@ export class Renderer implements IRenderer {
         await this.#environment.setDefaultSkyBoxTexture()
     }
 
+    public dispose() {
+        this.#context.device.destroy()
+    }
+
     public async setDefaultSkyBoxTexture() {
         await this.#environment.setDefaultSkyBoxTexture()
-        this.#meshGpuData.updateSkyboxBindGroups()
     }
 
     public setSkyBoxTexture(bitmaps: TSkyboxBitmaps) {
         this.#environment.setSkyBoxTexture(bitmaps)
-        this.#meshGpuData.updateSkyboxBindGroups()
     }
 
     public buildRenderPipeline(mesh: IMesh, scene: IScene) {
@@ -316,31 +318,8 @@ export class Renderer implements IRenderer {
         this.#framePlan?.setOutputSource(value)
     }
 
-    public render(deltaTime: number, scene: IScene) {
+    public render(scene: IScene) {
         const frameStart = performance.now()
-        scene.onRender(deltaTime)
-        const afterSceneUpdate = performance.now()
-        Profiler.sample('sceneUpdate', afterSceneUpdate - frameStart)
-
-        scene.scripts.update(deltaTime)
-
-        // animation playback runs right after the scene's game loop and
-        // before the traversal, so play/stop/tweaks made in onRender apply
-        // within the same frame (poses land on the Transforms directly)
-        scene.animations.update(deltaTime)
-        const afterAnimation = performance.now()
-        Profiler.sample('animation', afterAnimation - afterSceneUpdate)
-
-        // physics steps after animation so body poses overwrite animated
-        // transforms on contested nodes (see .qwen/proposals/physics-plan.md)
-        scene.physics.update(deltaTime)
-        const afterPhysics = performance.now()
-        Profiler.sample('physics', afterPhysics - afterAnimation)
-
-        // audio reads final world poses after gameplay, animation and physics
-        scene.audio.update()
-        const afterAudio = performance.now()
-        Profiler.sample('audio', afterAudio - afterPhysics)
 
         // resolve every light's world pose from its parent's scene-tree world
         // matrix — before the gizmos and all light consumers read them
@@ -419,57 +398,23 @@ export class Renderer implements IRenderer {
             this.#lightUploader.spotRanges
         )
 
-        // TEMP DEBUG (remove): shadow allocation state for headless probing
-        ;(globalThis as any).__wheezyShadowDebug = {
-            tileCount: this.#shadowCasters.frameTileCount,
-            tiles: this.#shadowCasters.frameTiles
-                .slice(0, this.#shadowCasters.frameTileCount)
-                .map((t) => ({ ...t })),
-            bases: Array.from(casterBases.entries()).map(([l, b]) => [
-                l.lightType,
-                b,
-            ]),
-            casterMeshCount: this.#traversal.shadowCasters.length,
-            spots: scene.spotLights.map((l) => ({
-                p: Array.from(l.worldPosition),
-                d: Array.from(l.worldDirection),
-                range: 0,
-            })),
-            spotRanges: Array.from(
-                this.#lightUploader.spotRanges.subarray(
-                    0,
-                    scene.spotLights.length
-                )
-            ),
-            cameraPosition: Array.from(scratchCameraPosition),
-            shadowHeader: this.#staging.shadowDataInts[0],
-            caster0: {
-                vp: Array.from(this.#staging.shadowDataFloats.slice(4, 20)),
-                rect: Array.from(this.#staging.shadowDataFloats.slice(20, 24)),
-                enabled: this.#staging.shadowDataInts[24],
-            },
-            shadowPassDepth: (() => {
-                const d = (this.#framePlan.shadowPassDescriptor as any)
-                    .depthStencilAttachment
-                return {
-                    clearValue: d?.depthClearValue,
-                    loadOp: d?.depthLoadOp,
-                    storeOp: d?.depthStoreOp,
-                }
-            })(),
-        }
-
         // rewrites the persistent light buffers and the light counts in the
         // view-params staging (floats 63–65)
         this.#lightUploader.upload(scene, casterBases)
-        this.#lightUploader.updateCullLights(scene)
+        if (scene.pointLights.length > 0 || scene.spotLights.length > 0) {
+            this.#lightUploader.updateCullLights(scene)
+        }
         this.#framePlan.flushViewParams()
         this.#environment.updateFrameParams(scene.camera)
 
         const afterUploads = performance.now()
-        Profiler.sample('uploads', afterUploads - afterAudio)
+        Profiler.sample('uploads', afterUploads - frameStart)
 
-        this.#traversal.traverse(scene, this.#meshGpuData)
+        this.#traversal.traverse(
+            scene,
+            this.#meshGpuData,
+            scratchViewProjection
+        )
         // joint palettes (jointWorld × inverseBind from the traversal
         // staging) and morph weights — one writeBuffer each
         this.#skinning.upload(this.#staging)
@@ -478,6 +423,11 @@ export class Renderer implements IRenderer {
         Profiler.sample('traverse', afterTraverse - afterUploads)
 
         const commandEncoder = this.device.createCommandEncoder()
+        this.#framePlan.setProfiling(Profiler.enabled)
+        this.#framePlan.setWorkload(
+            this.#shadowCasters.frameTileCount > 0,
+            scene.pointLights.length > 0 || scene.spotLights.length > 0
+        )
         this.#framePlan.setSwapchainView(this.#context.getCurrentTextureView())
 
         const passes = this.#framePlan.passes
@@ -485,7 +435,8 @@ export class Renderer implements IRenderer {
             this.#passHandlers[passes[i]!](commandEncoder)
         }
 
-        const gpuTimingThisFrame = this.#gpuTimer.canResolveThisFrame
+        const gpuTimingThisFrame =
+            this.#framePlan.queryCount > 0 && this.#gpuTimer.canResolveThisFrame
         if (gpuTimingThisFrame) {
             this.#gpuTimer.resolve(commandEncoder, this.#framePlan.queryCount)
         }
@@ -497,7 +448,7 @@ export class Renderer implements IRenderer {
         Profiler.sample('submit', performance.now() - afterEncode)
 
         if (gpuTimingThisFrame) {
-            this.#gpuTimer.readTimestamps(this.#framePlan.fxaaTimed)
+            this.#gpuTimer.readTimestamps(passes)
         }
     }
 
@@ -521,19 +472,17 @@ export class Renderer implements IRenderer {
 
         pass.setBindGroup(0, this.#framePlan.viewParamsBindGroup)
 
-        const nodeParams = this.#traversal.nodeParamsBindGroup
+        const nodeParams = this.#traversal.batchNodeParamsBindGroup
         const offsets = this.#dynamicOffsets
-        const meshes = this.#traversal.drawMeshes
-        // the list is sorted by material, so the material bind group only
-        // changes at group boundaries; pipeline variants (skinning/morph
-        // overrides) are hoisted the same way
+        const batches = this.#traversal.drawBatches
         let lastMaterial: GPUBindGroup | null = null
         let lastPipeline: GPURenderPipeline | null = null
 
-        for (let i = 0; i < meshes.length; i++) {
-            const mesh = meshes[i]!
+        for (let i = 0; i < this.#traversal.batchCount; i++) {
+            const batch = batches[i]!
+            const mesh = batch.meshes[0]!
             const entry = meshData.get(mesh.id)!
-            offsets[0] = entry.nodeIndex * NODE_INDEX_SLOT_SIZE
+            offsets[0] = batch.index * NODE_INDEX_SLOT_SIZE
             pass.setBindGroup(1, nodeParams, offsets, 0, 1)
             if (entry.materialBindGroup !== lastMaterial) {
                 pass.setBindGroup(2, entry.materialBindGroup)
@@ -545,7 +494,7 @@ export class Renderer implements IRenderer {
                 pass.setPipeline(entry.geometryPipeline)
                 lastPipeline = entry.geometryPipeline
             }
-            this.#meshGpuData.encodeMesh(mesh, entry, pass)
+            this.#meshGpuData.encodeMesh(mesh, entry, pass, batch.meshes.length)
         }
 
         pass.end()
@@ -573,12 +522,21 @@ export class Renderer implements IRenderer {
             pass.setScissorRect(tile.x, tile.y, tile.size, tile.size)
             offsets[0] = tile.casterIndex * SHADOW_INDEX_SLOT_SIZE
             pass.setBindGroup(0, shadowCasters.dataBindGroup, offsets, 0, 1)
+            const shadowDataOffset = (16 + tile.casterIndex * 96) / 4
+            for (let i = 0; i < 16; i++) {
+                scratchShadowViewProjection[i] =
+                    this.#staging.shadowDataFloats[shadowDataOffset + i]!
+            }
+            this.#traversal.setShadowFrustum(scratchShadowViewProjection)
 
             // the caster list is sorted by shadow pipeline (the cache is keyed
             // by vertex format plus skinning/morph variant), so this rarely changes
             let lastPipeline: GPURenderPipeline | null = null
             for (let i = 0; i < meshes.length; i++) {
                 const mesh = meshes[i]!
+                if (!this.#traversal.isShadowVisible(mesh)) {
+                    continue
+                }
                 const entry = meshData.get(mesh.id)!
                 offsets[0] = entry.nodeIndex * NODE_INDEX_SLOT_SIZE
                 pass.setBindGroup(1, nodeParams, offsets, 0, 1)

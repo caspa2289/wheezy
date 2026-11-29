@@ -25,7 +25,14 @@ interface Sample {
     v: number
 }
 
+interface SampleRing {
+    values: Sample[]
+    next: number
+    count: number
+}
+
 const AVERAGE_WINDOW_MS = 10_000
+const SAMPLE_CAPACITY = 2400
 const HUD_UPDATE_INTERVAL_MS = 500
 const STORAGE_KEY = 'wheezy-profiler'
 const GIZMOS_STORAGE_KEY = 'wheezy-profiler-gizmos'
@@ -85,7 +92,7 @@ class ProfilerImpl {
     /** toggles the per-collider debug gizmos (editor runtime's PhysicsGizmo, via registerDefaultGizmos); HUD checkbox below */
     public colliderGizmosEnabled: boolean
 
-    #samples = new Map<ProfilerMetric, Sample[]>()
+    #samples = new Map<ProfilerMetric, SampleRing>()
     #hud?: HTMLDivElement
     #cells = new Map<
         ProfilerMetric,
@@ -128,13 +135,17 @@ class ProfilerImpl {
     public sample(metric: ProfilerMetric, value: number) {
         if (!this.enabled) return
 
-        const sample = { t: performance.now(), v: value }
-        const samples = this.#samples.get(metric)
-        if (samples) {
-            samples.push(sample)
-        } else {
-            this.#samples.set(metric, [sample])
+        let ring = this.#samples.get(metric)
+        if (!ring) {
+            ring = { values: [], next: 0, count: 0 }
+            this.#samples.set(metric, ring)
         }
+        const sample = ring.values[ring.next] ?? { t: 0, v: 0 }
+        sample.t = performance.now()
+        sample.v = value
+        ring.values[ring.next] = sample
+        ring.next = (ring.next + 1) % SAMPLE_CAPACITY
+        ring.count = Math.min(ring.count + 1, SAMPLE_CAPACITY)
     }
 
     public start() {
@@ -179,17 +190,6 @@ class ProfilerImpl {
 
     public toggle() {
         this.setEnabled(!this.enabled)
-    }
-
-    #prune(metric: ProfilerMetric, now: number): Sample[] {
-        const samples = this.#samples.get(metric)
-        if (!samples) return []
-
-        const cutoff = now - AVERAGE_WINDOW_MS
-        while (samples.length && samples[0]!.t < cutoff) {
-            samples.shift()
-        }
-        return samples
     }
 
     #createHud() {
@@ -400,20 +400,35 @@ class ProfilerImpl {
             const cells = this.#cells.get(metric)
             if (!cells) continue
 
-            const samples = this.#prune(metric, now)
-            if (!samples.length) {
+            const ring = this.#samples.get(metric)
+            if (!ring || ring.count === 0) {
                 cells.last.textContent = 'n/a'
                 cells.avg.textContent = 'n/a'
                 continue
             }
 
-            const last = samples[samples.length - 1]!.v
-            const avg =
-                samples.reduce((sum, sample) => sum + sample.v, 0) /
-                samples.length
+            const cutoff = now - AVERAGE_WINDOW_MS
+            let sum = 0
+            let count = 0
+            for (let i = 0; i < ring.count; i++) {
+                const sample = ring.values[i]!
+                if (sample.t >= cutoff) {
+                    sum += sample.v
+                    count++
+                }
+            }
+            if (count === 0) {
+                cells.last.textContent = 'n/a'
+                cells.avg.textContent = 'n/a'
+                continue
+            }
+            const last =
+                ring.values[
+                    (ring.next - 1 + SAMPLE_CAPACITY) % SAMPLE_CAPACITY
+                ]!
 
-            cells.last.textContent = this.#format(metric, last)
-            cells.avg.textContent = this.#format(metric, avg)
+            cells.last.textContent = this.#format(metric, last.v)
+            cells.avg.textContent = this.#format(metric, sum / count)
         }
     }
 }

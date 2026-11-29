@@ -4,57 +4,80 @@ import {
     type IGameObject,
     type IObjectManager,
     type ISceneTree,
-    type SceneNode,
-    type SceneNodeContent,
     type SceneTreePosition,
 } from '../../types'
 import { SceneTree } from '../SceneTree'
 
-type ObjectPositions = Map<EntityID, SceneTreePosition | null>
+interface WorldRecord {
+    matrix: Mat4
+    generation: number
+}
 
 export class ObjectManager implements IObjectManager {
-    #objectPositions: ObjectPositions = new Map()
     #sceneTree: ISceneTree = new SceneTree()
+    #parents = new Map<EntityID, IGameObject | undefined>()
+    #world = new Map<EntityID, WorldRecord>()
+    #generation = 0
 
     public get sceneTree() {
         return this.#sceneTree
     }
 
-    #getObjectPosition(gameObject?: IGameObject | null) {
-        return gameObject
-            ? (this.#objectPositions.get(gameObject.id) ?? null)
-            : null
+    public beginFrame() {
+        this.#generation++
+    }
+
+    #invalidateWorld() {
+        this.#generation++
+    }
+
+    #pathOf(gameObject?: IGameObject | null): SceneTreePosition | null {
+        if (!gameObject) {
+            return null
+        }
+        if (!this.#parents.has(gameObject.id)) {
+            throw new Error(`${gameObject.id} does not belong to this scene`)
+        }
+        const path: SceneTreePosition = []
+        let current: IGameObject | undefined = gameObject
+        while (current) {
+            path.unshift(current.id)
+            current = this.#parents.get(current.id)
+        }
+        return path
     }
 
     public getObjectPath(gameObject: IGameObject): SceneTreePosition | null {
-        return this.#objectPositions.get(gameObject.id) ?? null
+        return this.#parents.has(gameObject.id)
+            ? this.#pathOf(gameObject)
+            : null
     }
 
-    /**
-     * The object's world matrix: its scene-tree ancestors' transforms composed
-     * with its own, written into `dst`. Objects not registered in the tree (or
-     * with a stale path record) resolve to their own transform matrix — or
-     * identity when they have no transform.
-     */
     public resolveWorldMatrix(gameObject: IGameObject, dst: Mat4): Mat4 {
-        const path = this.#objectPositions.get(gameObject.id)
-        if (!path) {
+        if (!this.#parents.has(gameObject.id)) {
             return this.#ownMatrix(gameObject, dst)
         }
-
-        mat4.identity(dst)
-        let siblings: SceneNode | null = this.#sceneTree.nodes
-        for (const id of path) {
-            const node: SceneNodeContent | undefined = siblings?.get(id)
-            if (!node) {
-                return this.#ownMatrix(gameObject, dst)
-            }
-            const transform = node.gameObject.transform
-            if (transform) {
-                mat4.mul(dst, transform.matrix, dst)
-            }
-            siblings = node.children
+        const cached = this.#world.get(gameObject.id)
+        if (cached?.generation === this.#generation) {
+            return mat4.copy(cached.matrix, dst)
         }
+
+        const parent = this.#parents.get(gameObject.id)
+        if (parent) {
+            this.resolveWorldMatrix(parent, dst)
+            if (gameObject.transform) {
+                mat4.mul(dst, gameObject.transform.matrix, dst)
+            }
+        } else {
+            this.#ownMatrix(gameObject, dst)
+        }
+        let record = cached
+        if (!record) {
+            record = { matrix: mat4.create(), generation: this.#generation }
+            this.#world.set(gameObject.id, record)
+        }
+        record.generation = this.#generation
+        mat4.copy(dst, record.matrix)
         return dst
     }
 
@@ -63,87 +86,61 @@ export class ObjectManager implements IObjectManager {
         return transform ? mat4.copy(transform.matrix, dst) : mat4.identity(dst)
     }
 
-    /**
-     * The world matrix of the object's PARENT (ancestors only, the object's
-     * own transform excluded) — the frame physics bodies parented under this
-     * object simulate against. Identity for root-level or unregistered
-     * objects.
-     */
     public resolveParentWorldMatrix(gameObject: IGameObject, dst: Mat4): Mat4 {
-        const path = this.#objectPositions.get(gameObject.id)
-        if (!path || path.length <= 1) {
-            return mat4.identity(dst)
-        }
-
-        mat4.identity(dst)
-        let siblings: SceneNode | null = this.#sceneTree.nodes
-        for (let i = 0; i < path.length - 1; i++) {
-            const node: SceneNodeContent | undefined = siblings?.get(path[i]!)
-            if (!node) {
-                return mat4.identity(dst)
-            }
-            const transform = node.gameObject.transform
-            if (transform) {
-                mat4.mul(dst, transform.matrix, dst)
-            }
-            siblings = node.children
-        }
-        return dst
+        const parent = this.#parents.get(gameObject.id)
+        return parent
+            ? this.resolveWorldMatrix(parent, dst)
+            : mat4.identity(dst)
     }
 
     public addObject(child: IGameObject, target?: IGameObject) {
-        const position = this.#sceneTree.addNodeAt(
-            this.#getObjectPosition(target),
-            {
-                gameObject: child,
-                children: new Map(),
-            }
-        )
-
-        this.#objectPositions.set(child.id, position)
+        if (this.#parents.has(child.id)) {
+            throw new Error(`${child.id} is already in this scene`)
+        }
+        const targetPath = this.#pathOf(target)
+        this.#sceneTree.addNodeAt(targetPath, {
+            gameObject: child,
+            children: new Map(),
+        })
+        this.#parents.set(child.id, target)
+        this.#invalidateWorld()
     }
 
     public reparentObject(child: IGameObject, target?: IGameObject) {
-        const childPosition = this.#objectPositions.get(child.id)
-
-        if (!childPosition) {
+        if (!this.#parents.has(child.id)) {
             throw new Error(`Position record not found for ${child.id}`)
         }
-
-        const newPosition = this.#sceneTree.reparentNode(
-            this.#getObjectPosition(target),
-            childPosition
-        )
-
-        this.#objectPositions.set(child.id, newPosition)
-        // the moved subtree keeps its relative structure, but every
-        // descendant's recorded path now routes through the new parent —
-        // rewrite them all, or their records go stale (resolveWorldMatrix
-        // would silently fall back to local matrices and later
-        // reparent/destroy calls on descendants would throw)
-        this.#refreshDescendantPositions(newPosition)
-    }
-
-    #refreshDescendantPositions(position: SceneTreePosition) {
-        const node = this.#sceneTree.getNodeContentAt(position)
-        node?.children?.forEach((_content, childId) => {
-            const childPosition = [...position, childId]
-            this.#objectPositions.set(childId, childPosition)
-            this.#refreshDescendantPositions(childPosition)
-        })
+        if (this.#parents.get(child.id) === target) {
+            return
+        }
+        const childPosition = this.#pathOf(child)!
+        for (
+            let ancestor = target;
+            ancestor;
+            ancestor = this.#parents.get(ancestor.id)
+        ) {
+            if (ancestor === child) {
+                throw new Error(
+                    `Reparenting ${child.id} beneath itself would create a cycle`
+                )
+            }
+        }
+        const targetPath = this.#pathOf(target)
+        this.#sceneTree.reparentNode(targetPath, childPosition)
+        this.#parents.set(child.id, target)
+        this.#invalidateWorld()
     }
 
     public destroyObject(gameObject: IGameObject) {
-        const childPosition = this.#objectPositions.get(gameObject.id)
-
+        const childPosition = this.#pathOf(gameObject)
         if (!childPosition) {
             throw new Error(`Position record not found for ${gameObject.id}`)
         }
-
         const idsToRemove = this.#sceneTree.removeNode(childPosition)
-
-        idsToRemove.forEach((id) => {
-            this.#objectPositions.delete(id)
-        })
+        for (const id of idsToRemove) {
+            this.#parents.delete(id)
+            this.#world.delete(id)
+        }
+        this.#invalidateWorld()
     }
 }

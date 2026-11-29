@@ -9,7 +9,6 @@ export interface IGameObject extends IEntity<EntityTypes.gameObject> {
     transform: ITransform
     /** animation playback component, when the model has one attached */
     animator?: IAnimator
-    onUpdate?: (dt: number) => void
     //FIXME: type includes gameObject
     components: Map<EntityID, IComponent<EntityTypes>>
     addComponent: (component: IComponent<EntityTypes>) => void

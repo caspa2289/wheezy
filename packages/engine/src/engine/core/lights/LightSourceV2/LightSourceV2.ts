@@ -17,6 +17,7 @@ export type TLightSourceType = keyof typeof LIGHT_SOURCE_TYPES
 export interface ILightSourceV2 {
     color: Vec3
     intensity: number
+    castShadow: boolean
     lightType: TLightSourceType
     parent: IGameObject
     /** debug marker managed by LightGizmo.sync — do not set manually */
@@ -55,6 +56,7 @@ export interface ILightSourceV2 {
 export interface ILightSourceV2Props {
     color?: Vec3
     intensity?: number
+    castShadow?: boolean
     lightType: TLightSourceType
     parent: IGameObject
 }
@@ -66,6 +68,7 @@ export abstract class LightSourceV2
     //color and intensity
     color: Vec3
     intensity: number
+    castShadow: boolean
     gizmo?: IGameObject
     /** the parent's resolved world matrix — refreshed by updateWorldPose */
     readonly parentWorld = mat4.identity()
@@ -77,6 +80,7 @@ export abstract class LightSourceV2
         this.#lightType = props.lightType
         this.color = props.color ?? vec3.create(1, 1, 1)
         this.intensity = props.intensity ?? 1
+        this.castShadow = props.castShadow ?? true
     }
 
     get lightType() {
@@ -111,6 +115,15 @@ export abstract class LightSourceV2
                 get: () => this.intensity,
                 set: (value) => {
                     this.intensity = value as number
+                },
+            },
+            {
+                key: 'castShadow',
+                label: 'Cast shadow',
+                kind: 'boolean',
+                get: () => this.castShadow,
+                set: (value) => {
+                    this.castShadow = Boolean(value)
                 },
             },
         ]

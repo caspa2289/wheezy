@@ -1,10 +1,21 @@
-import { Profiler } from '../Profiler'
+import { Profiler, type ProfilerMetric } from '../Profiler'
+import { type TPassKind } from './FramePlan'
 
 // 7 passes (geometry, shadow, culling compute, lighting, skybox, tonemap,
 // fxaa) × begin/end; the fxaa pass is skipped when anti-aliasing is off, so
 // only the first 12 timestamps are written then
 export const GPU_QUERY_COUNT_FULL = 14
 export const GPU_QUERY_COUNT_NO_FXAA = 12
+
+const PASS_METRICS: Record<TPassKind, [number, ProfilerMetric]> = {
+    geometry: [0, 'gpu geometry'],
+    shadow: [2, 'gpu shadow'],
+    culling: [4, 'gpu culling'],
+    lighting: [6, 'gpu lighting'],
+    skybox: [8, 'gpu skybox'],
+    post: [10, 'gpu tonemap'],
+    fxaa: [12, 'gpu fxaa'],
+}
 
 /**
  * GPU pass timing via timestamp queries: the query set, the resolve/readback
@@ -70,7 +81,7 @@ export class GpuTimer {
         this.#readbackPending = true
     }
 
-    readTimestamps(fxaaTimed: boolean) {
+    readTimestamps(passes: readonly TPassKind[]) {
         const readbackBuffer = this.#readbackBuffer!
 
         readbackBuffer
@@ -79,19 +90,12 @@ export class GpuTimer {
                 const timestamps = new BigUint64Array(
                     readbackBuffer.getMappedRange()
                 )
-
-                const durationMs = (begin: number, end: number) =>
-                    Number(timestamps[end]! - timestamps[begin]!) / 1e6
-
-                Profiler.sample('gpu geometry', durationMs(0, 1))
-                Profiler.sample('gpu shadow', durationMs(2, 3))
-                Profiler.sample('gpu culling', durationMs(4, 5))
-                Profiler.sample('gpu lighting', durationMs(6, 7))
-                Profiler.sample('gpu skybox', durationMs(8, 9))
-                Profiler.sample('gpu tonemap', durationMs(10, 11))
-                // indices 12/13 are only written when the fxaa pass ran
-                if (fxaaTimed) {
-                    Profiler.sample('gpu fxaa', durationMs(12, 13))
+                for (const pass of passes) {
+                    const [index, metric] = PASS_METRICS[pass]
+                    const duration =
+                        Number(timestamps[index + 1]! - timestamps[index]!) /
+                        1e6
+                    Profiler.sample(metric, duration)
                 }
 
                 readbackBuffer.unmap()

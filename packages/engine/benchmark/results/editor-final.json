@@ -1,0 +1,10 @@
+{
+    "initial": {
+        "loaded": true,
+        "nodes": 5
+    },
+    "duplicateModels": 6,
+    "skyboxChanges": true,
+    "playEdit": true,
+    "issues": []
+}

@@ -1,13 +1,10 @@
 import { type IAnimationSystem, type IAnimator } from '../../../types'
 
-/** engine dt (frameDelta / 100) to real seconds */
-const DT_TO_SECONDS = 0.1
-
 /**
  * Scene-owned animation director. Animators register themselves while they
  * have contributing playback states, so idle animators cost nothing — the
  * per-frame work is one pass over the active set. `update` is called by the
- * renderer right after `scene.onRender`, before the traversal, so playback
+ * engine right after `scene.onRender`, before rendering, so playback
  * tweaks made in the game loop land in the same frame.
  */
 export class AnimationSystem implements IAnimationSystem {
@@ -37,12 +34,10 @@ export class AnimationSystem implements IAnimationSystem {
         }
     }
 
-    /** dt in engine units (frameDelta / 100), converted to clip seconds here */
-    update(dt: number) {
+    update(dtSeconds: number) {
         if (!this.enabled) {
             return
         }
-        const dtSeconds = dt * DT_TO_SECONDS
         const active = this.#active
         // backwards: an animator that finishes this frame unregisters itself
         // (swap-remove), which only touches slots already visited

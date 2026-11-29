@@ -10,6 +10,7 @@ override MORPH_COUNT: u32 = 0u;
 
 struct VertexInput {
     @builtin(vertex_index) vertex_idx: u32,
+    @builtin(instance_index) instance_idx: u32,
     @location(0) position: float3,
     @location(1) texcoords: float2,
     @location(2) vertex_normal: float3,
@@ -52,8 +53,17 @@ struct NodeMatrices {
     matrices: array<mat4x4<f32>>,
 };
 
+struct NormalMatrices {
+    matrices: array<mat3x3<f32>>,
+};
+
+struct DrawNodeIndices {
+    indices: array<u32>,
+};
+
 struct MaterialParams {
     base_color_factor: float4,
+    emissive_factor: float3,
     metallic_factor: f32,
     roughness_factor: f32,
 };
@@ -79,7 +89,7 @@ struct MorphWeights {
 
 struct MorphMeshParams {
     vertex_count: u32,
-    _pad0: u32,
+    target_count: u32,
     _pad1: u32,
     _pad2: u32,
 };
@@ -92,6 +102,12 @@ var<uniform> node_index: NodeIndex;
 
 @group(1) @binding(1)
 var<storage, read> node_matrices: NodeMatrices;
+
+@group(1) @binding(2)
+var<storage, read> normal_matrices: NormalMatrices;
+
+@group(1) @binding(3)
+var<storage, read> draw_node_indices: DrawNodeIndices;
 
 @group(2) @binding(0)
 var<uniform> material_params: MaterialParams;
@@ -164,7 +180,7 @@ fn vertex_main(vert: VertexInput) -> VertexOutput {
             if (w != 0.0) {
                 let p_off = (t * vcount + vi) * 3u;
                 position = position + w * float3(morph_deltas[p_off], morph_deltas[p_off + 1u], morph_deltas[p_off + 2u]);
-                let n_off = MORPH_COUNT * vcount * 3u + p_off;
+                let n_off = morph_mesh_params.target_count * vcount * 3u + p_off;
                 normal = normal + w * float3(morph_deltas[n_off], morph_deltas[n_off + 1u], morph_deltas[n_off + 2u]);
             }
         }
@@ -189,9 +205,10 @@ fn vertex_main(vert: VertexInput) -> VertexOutput {
         out.vertex_normal = normalize(skin3 * normal);
         out.vertex_tangent = normalize(skin3 * tangent);
     } else {
-        let node_transform = node_matrices.matrices[node_index.index];
+        let scene_node_index = draw_node_indices.indices[node_index.index + vert.instance_idx];
+        let node_transform = node_matrices.matrices[scene_node_index];
         out.position = camera_view_projection_matrix * node_transform * float4(position, 1.0);
-        out.vertex_normal = normalize(node_transform * float4(normal, 0.0)).xyz;
+        out.vertex_normal = normalize(normal_matrices.matrices[scene_node_index] * normal);
         out.vertex_tangent = normalize(node_transform * float4(tangent, 0.0)).xyz;
     }
 
@@ -230,7 +247,7 @@ fn fragment_main(in: VertexOutput) -> GBufferOutput {
         metallic_roughness.b * material_params.metallic_factor,
         1.0
     );
-    out.emission = textureSample(emission_texture, emission_sampler, in.texcoords);
+    out.emission = textureSample(emission_texture, emission_sampler, in.texcoords) * float4(material_params.emissive_factor, 1.0);
 
     return out;
 };

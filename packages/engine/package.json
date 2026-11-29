@@ -4,7 +4,9 @@
     "description": "A game engine for the web",
     "private": true,
     "scripts": {
-        "test": "echo \"Error: no test specified\" && exit 1"
+        "test": "bun test",
+        "benchmark": "bun benchmark/run.ts",
+        "test:editor": "bun tests/editor-smoke.ts"
     },
     "keywords": [],
     "author": "caspa2289",

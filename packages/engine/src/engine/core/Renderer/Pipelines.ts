@@ -354,7 +354,7 @@ export class Pipelines {
                     { format: targets.swapChainFormat }, // albedo
                     { format: 'rgba16float' }, // normal
                     { format: targets.swapChainFormat }, // metallicRoughness (+ occlusion in .r)
-                    { format: targets.swapChainFormat }, // emission
+                    { format: 'rgba16float' }, // HDR emission
                 ],
             },
             primitive: {

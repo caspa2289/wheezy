@@ -25,6 +25,15 @@ export const setSceneGlobal = (activeScene: IScene | undefined) => {
     sceneInstance = activeScene
 }
 
+export const clearEngineGlobals = (instance: IEngine) => {
+    if (engineInstance !== instance) {
+        return
+    }
+    engineInstance = undefined
+    rendererInstance = undefined
+    sceneInstance = undefined
+}
+
 const singletonProxy = <T extends object>(
     get: () => T | undefined,
     missingMessage: string

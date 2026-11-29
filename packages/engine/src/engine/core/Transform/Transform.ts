@@ -41,13 +41,9 @@ export class Transform
     }
 
     rotateRadians({ x, y, z }: IRotateRadiansProps) {
-        const newMatrix = mat4.copy(this.matrix)
-
-        x && mat4.rotateX(newMatrix, x, newMatrix)
-        y && mat4.rotateY(newMatrix, y, newMatrix)
-        z && mat4.rotateZ(newMatrix, z, newMatrix)
-
-        mat4.copy(newMatrix, this.matrix)
+        x && mat4.rotateX(this.matrix, x, this.matrix)
+        y && mat4.rotateY(this.matrix, y, this.matrix)
+        z && mat4.rotateZ(this.matrix, z, this.matrix)
     }
 
     rotateDegreesEuler({ x, y, z }: IRotateRadiansProps) {

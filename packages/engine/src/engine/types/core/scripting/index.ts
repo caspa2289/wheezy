@@ -22,7 +22,7 @@ export interface IScriptBehavior {
     gameObject: IGameObject
     scene: IScene
     onStart?: () => void
-    onUpdate?: (dt: number) => void
+    onUpdate?: (dtSeconds: number) => void
     onDestroy?: () => void
 }
 

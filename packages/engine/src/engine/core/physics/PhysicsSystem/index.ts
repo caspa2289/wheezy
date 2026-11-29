@@ -24,8 +24,6 @@ import {
 } from '../CollisionLayers'
 import { mat4ToQuat, quatToMat4 } from '../pose'
 
-/** engine dt (frameDelta / 100) to real seconds — the AnimationSystem convention */
-const DT_TO_SECONDS = 0.1
 const FIXED_STEP_SECONDS = 1 / 60
 /** caps catch-up after a tab switch/stall; the surplus time is dropped */
 const MAX_SUBSTEPS_PER_FRAME = 5
@@ -53,15 +51,15 @@ const scratchLocal = mat4.identity()
  * Bodies already asleep before the frame's steps are skipped in
  * the sync (their pose cannot have changed).
  *
- * The renderer calls `update` after `scene.animations.update`, so
+ * The engine calls `update` after `scene.animations.update`, so
  * physics-driven bodies win contested node poses. Components created before
  * `init()` resolves (i.e. in a Scene constructor) are queued and flushed in
  * registration order — bodies before colliders — once the world exists.
  */
 export class PhysicsSystem implements IPhysicsSystem {
-    #backend: IPhysicsBackend = new RapierBackend()
+    #backend: IPhysicsBackend
     #ready = false
-    #hasStepped = false
+    #queriesInitialized = false
     /**
      * colliders/bodies changed since the last world step — rapier's query
      * structures only see them after a step, and a DISABLED system (editor
@@ -110,6 +108,10 @@ export class PhysicsSystem implements IPhysicsSystem {
     #scratchEvent = { a: undefined!, b: undefined! } as {
         a: IGameObject
         b: IGameObject
+    }
+
+    constructor(backend: IPhysicsBackend = new RapierBackend()) {
+        this.#backend = backend
     }
 
     get gravity() {
@@ -309,7 +311,7 @@ export class PhysicsSystem implements IPhysicsSystem {
         this.#pendingBodies.length = 0
         this.#activePairs.clear()
         this.#accumulator = 0
-        this.#hasStepped = false
+        this.#queriesInitialized = false
         if (this.#ready) {
             this.#backend.destroyWorld()
             this.#ready = false
@@ -414,13 +416,12 @@ export class PhysicsSystem implements IPhysicsSystem {
         return grounded
     }
 
-    /** dt in engine units (frameDelta / 100), converted to seconds here */
-    update(dt: number) {
+    update(dtSeconds: number) {
         if (!this.#ready || !this.enabled || this.#bodies.length === 0) {
             return
         }
 
-        this.#accumulator += dt * DT_TO_SECONDS
+        this.#accumulator += dtSeconds
         let steps = 0
         while (
             this.#accumulator >= FIXED_STEP_SECONDS &&
@@ -431,7 +432,7 @@ export class PhysicsSystem implements IPhysicsSystem {
             steps++
         }
         if (steps > 0) {
-            this.#hasStepped = true
+            this.#queriesInitialized = true
             this.#queriesDirty = false
         }
         if (steps === 0) {
@@ -535,17 +536,17 @@ export class PhysicsSystem implements IPhysicsSystem {
     /**
      * Rapier's query structures (broadphase/QBVH) are only populated by
      * world.step — a character sweep or raycast issued before the very first
-     * step finds NO obstacles and passes through everything. Runs one warm-up
-     * step lazily so queries are meaningful from the first frame. Colliders
+     * step finds NO obstacles and passes through everything. Initializes the
+     * query structures without advancing rigid-body poses. Colliders
      * created/destroyed LATER are equally invisible until the next step, and
      * a disabled system (editor edit mode) never steps — those changes mark
      * `#queriesDirty` and are flushed here with a non-simulating refresh.
      */
     #ensureStepped() {
-        if (!this.#hasStepped) {
-            this.#hasStepped = true
+        if (!this.#queriesInitialized) {
+            this.#queriesInitialized = true
             this.#queriesDirty = false
-            this.#backend.step(FIXED_STEP_SECONDS)
+            this.#backend.refreshQueries()
             return
         }
         if (this.#queriesDirty) {

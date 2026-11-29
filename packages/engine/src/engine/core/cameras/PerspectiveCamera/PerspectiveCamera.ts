@@ -5,6 +5,8 @@ import { type IPerspectiveCamera } from '../../../types/core/Camera'
 
 export interface PerspectiveCameraProps extends ICameraProps {}
 
+const scratchRotation = mat4.create()
+
 export class PerspectiveCamera extends Camera implements IPerspectiveCamera {
     public pitch = 0
     public yaw = 0
@@ -30,7 +32,11 @@ export class PerspectiveCamera extends Camera implements IPerspectiveCamera {
         this.pitch = Stuff.clamp(this.pitch, -Math.PI / 2, Math.PI / 2)
 
         const position = vec3.copy(super.position)
-        super.matrix = mat4.rotateX(mat4.rotationY(this.yaw), this.pitch)
+        super.matrix = mat4.rotateX(
+            mat4.rotationY(this.yaw, scratchRotation),
+            this.pitch,
+            scratchRotation
+        )
         super.position = position
 
         super.view = mat4.invert(super.matrix)

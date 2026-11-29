@@ -36,11 +36,11 @@ export class EditorCameraRig {
 
     velocity = vec3.create()
 
-    movementSpeed = 2.5
+    movementSpeed = 25
     panSpeed = 0.01
     boostMultiplier = 3
-    frictionCoefficient = 0.99
-    rotationSpeed = 0.05
+    frictionCoefficient = 0.9
+    rotationSpeed = 0.5
 
     onSpeedChange?: (speed: number) => void
 

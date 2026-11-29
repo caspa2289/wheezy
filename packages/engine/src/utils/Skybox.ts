@@ -4,15 +4,33 @@ import { type TSkyboxBitmaps } from '../engine/types'
 const clampChannel = (value: number) =>
     Math.round(Math.min(1, Math.max(0, value)) * 255)
 
+const solidCache = new Map<string, Promise<TSkyboxBitmaps>>()
+
 export async function createSolidSkybox(color: Vec3): Promise<TSkyboxBitmaps> {
+    const rgba = [
+        clampChannel(color[0]!),
+        clampChannel(color[1]!),
+        clampChannel(color[2]!),
+        255,
+    ]
+    const key = rgba.join(':')
+    const cached = solidCache.get(key)
+    if (cached) {
+        return cached
+    }
     const image = new ImageData(1, 1)
-    image.data[0] = clampChannel(color[0]!)
-    image.data[1] = clampChannel(color[1]!)
-    image.data[2] = clampChannel(color[2]!)
-    image.data[3] = 255
-    return (await Promise.all(
-        Array.from({ length: 6 }, () => createImageBitmap(image))
-    )) as TSkyboxBitmaps
+    image.data.set(rgba)
+    const loading = createImageBitmap(image).then(
+        (bitmap) =>
+            [bitmap, bitmap, bitmap, bitmap, bitmap, bitmap] as TSkyboxBitmaps
+    )
+    solidCache.set(key, loading)
+    try {
+        return await loading
+    } catch (error) {
+        solidCache.delete(key)
+        throw error
+    }
 }
 
 export async function createGradientSkybox(

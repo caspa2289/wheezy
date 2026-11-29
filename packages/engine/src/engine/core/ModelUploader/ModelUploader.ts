@@ -30,6 +30,11 @@ import { MAX_MORPH_TARGETS } from '../Renderer/constants'
 import { Transform } from '../Transform'
 
 export class ModelUploader {
+    static #gpuTextureCaches = new WeakMap<
+        IImageStorage,
+        Map<string, IMaterial['baseColorTexture']>
+    >()
+
     static #getTextureFilterMode(filter?: GLTFTextureFilter) {
         switch (filter) {
             case GLTFTextureFilter.NEAREST_MIPMAP_NEAREST:
@@ -76,22 +81,21 @@ export class ModelUploader {
         bufferStorage: IBufferStorage,
         imageStorage: IImageStorage
     ) {
-        for (let [key, value] of modelData.images.entries()) {
-            const {
-                bufferView: { buffer, byteLength, byteOffset },
-                mimeType,
-            } = value
-
-            const imageView = new Uint8Array(
-                bufferStorage.buffers.get(buffer) as ArrayBuffer,
-                byteOffset,
-                byteLength
-            )
-
-            const blob = new Blob([imageView], { type: mimeType })
-            const bitmap = await createImageBitmap(blob)
-            imageStorage.images.set(key, bitmap)
-        }
+        await Promise.all(
+            [...modelData.images.entries()].map(async ([key, value]) => {
+                const {
+                    bufferView: { buffer, byteLength, byteOffset },
+                    mimeType,
+                } = value
+                const imageView = new Uint8Array(
+                    bufferStorage.buffers.get(buffer) as ArrayBuffer,
+                    byteOffset,
+                    byteLength
+                )
+                const blob = new Blob([imageView], { type: mimeType })
+                imageStorage.images.set(key, await createImageBitmap(blob))
+            })
+        )
     }
 
     static #uploadBuffers(
@@ -152,6 +156,17 @@ export class ModelUploader {
             throw new Error('No sampler for this texture')
         }
 
+        let cache = this.#gpuTextureCaches.get(imageStorage)
+        if (!cache) {
+            cache = new Map()
+            this.#gpuTextureCaches.set(imageStorage, cache)
+        }
+        const cacheKey = `${texturePreloadData.imageId}:${texturePreloadData.samplerId}:${format}`
+        const cached = cache.get(cacheKey)
+        if (cached) {
+            return cached
+        }
+
         textureSampler = samplerStorage.samplers.get(
             texturePreloadData.samplerId
         ) as GPUSampler
@@ -181,11 +196,13 @@ export class ModelUploader {
 
         // the texture is kept alongside the view so material/scene disposal
         // can destroy it (a view alone cannot)
-        return {
+        const result = {
             view: textureView,
             sampler: textureSampler,
             texture: imageTexture,
         }
+        cache.set(cacheKey, result)
+        return result
     }
 
     static #uploadMaterials(
@@ -194,8 +211,10 @@ export class ModelUploader {
         samplerStorage: ISamplerStorage,
         imageStorage: IImageStorage,
         materialStorage: IMaterialStorage,
-        device: GPUDevice
-    ) {
+        device: GPUDevice,
+        namespace: string
+    ): ReadonlyMap<string, IMaterial> {
+        const uploaded = new Map<string, IMaterial>()
         let defaultMaterial = materialStorage.materials.get(
             'default'
         ) as IMaterial
@@ -246,6 +265,7 @@ export class ModelUploader {
             }
             materialStorage.materials.set('default', defaultMaterial)
         }
+        uploaded.set('default', defaultMaterial)
 
         modelData.materials.forEach((value, key) => {
             const material: IMaterial = {
@@ -308,15 +328,17 @@ export class ModelUploader {
                     : defaultMaterial.emissiveTexture,
             }
 
-            materialStorage.materials.set(key, material)
+            materialStorage.materials.set(`${namespace}:${key}`, material)
+            uploaded.set(key, material)
         })
+        return uploaded
     }
 
     /** creates the Mesh components of one preload node, incl. skinning/morph data */
     static #createMeshes(
         gameObject: IGameObject,
         meshes: IPreloadMesh[],
-        materialStorage: IMaterialStorage,
+        materials: ReadonlyMap<string, IMaterial>,
         skinMap: Map<string, ISkin>
     ) {
         meshes.forEach((meshData) => {
@@ -349,7 +371,7 @@ export class ModelUploader {
                 meshData.normals,
                 meshData.textureCoordinates,
                 meshData.tangents,
-                materialStorage.materials.get(meshData.materialId) as IMaterial,
+                materials.get(meshData.materialId) as IMaterial,
                 {
                     joints: meshData.joints,
                     weights: meshData.weights,
@@ -367,9 +389,7 @@ export class ModelUploader {
         node: IPreloadEntity,
         parentGameObject: IGameObject,
         objectManager: IObjectManager,
-        bufferStorage: IBufferStorage,
-        materialStorage: IMaterialStorage,
-        device: GPUDevice,
+        materials: ReadonlyMap<string, IMaterial>,
         nodeIdMap: Map<string, IGameObject>,
         skinMap: Map<string, ISkin>
     ) {
@@ -385,16 +405,14 @@ export class ModelUploader {
 
         new Transform(gameObject, trsMatrix)
 
-        this.#createMeshes(gameObject, meshes, materialStorage, skinMap)
+        this.#createMeshes(gameObject, meshes, materials, skinMap)
 
         children.forEach((child) => {
             this.#traversePreloadNode(
                 child,
                 gameObject,
                 objectManager,
-                bufferStorage,
-                materialStorage,
-                device,
+                materials,
                 nodeIdMap,
                 skinMap
             )
@@ -553,13 +571,14 @@ export class ModelUploader {
         await this.#uploadImages(modelData, bufferStorage, imageStorage)
         this.#uploadSamplers(modelData, samplerStorage, device)
         this.#uploadTextures(modelData, textureStorage)
-        this.#uploadMaterials(
+        const materials = this.#uploadMaterials(
             modelData,
             textureStorage,
             samplerStorage,
             imageStorage,
             materialStorage,
-            device
+            device,
+            crypto.randomUUID()
         )
 
         const skinMap = this.#createSkins(modelData, sceneSkins)
@@ -574,16 +593,14 @@ export class ModelUploader {
 
         new Transform(meshObject, trsMatrix)
 
-        this.#createMeshes(meshObject, meshes, materialStorage, skinMap)
+        this.#createMeshes(meshObject, meshes, materials, skinMap)
 
         children.forEach((child) => {
             this.#traversePreloadNode(
                 child,
                 meshObject,
                 objectManager,
-                bufferStorage,
-                materialStorage,
-                device,
+                materials,
                 nodeIdMap,
                 skinMap
             )

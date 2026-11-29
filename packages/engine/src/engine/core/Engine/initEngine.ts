@@ -23,21 +23,13 @@ export const initEngine = async ({
         await engineInstance.initRenderer(canvas)
         engineInstance.initAudio()
         if (autoResize) {
-            new ResizeObserver(() => {
-                const dpr = window.devicePixelRatio || 1
-                engineInstance.renderer.resize(
-                    Math.max(1, Math.round(canvas.clientWidth * dpr)),
-                    Math.max(1, Math.round(canvas.clientHeight * dpr))
-                )
-            }).observe(canvas)
+            engineInstance.observeCanvas(canvas)
         }
         setEngineGlobals(engineInstance)
-        //FIXME: types
-        ;(window as any).WheezyEngine = engineInstance
+        Object.assign(window, { WheezyEngine: engineInstance })
 
         return engine
     } catch (err) {
-        alert(err)
         throw err
     }
 }

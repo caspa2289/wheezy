@@ -8,6 +8,9 @@ export interface IEngine {
     audio: IAudioManager
 
     render: (time?: number) => void
+    /** advances and renders the active scene once using seconds; does not schedule a frame */
+    step: (dtSeconds?: number) => void
+    dispose: () => void
 }
 
 export interface IEngineProps {

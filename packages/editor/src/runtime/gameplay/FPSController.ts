@@ -25,8 +25,6 @@ const scratchYawRotation = mat4.create()
 const scratchWish = vec3.create()
 const scratchDesired = vec3.create()
 
-/** engine dt (frameDelta / 100) to real seconds — the engine-wide convention */
-const DT_TO_SECONDS = 0.1
 /** small downward bias while grounded so the ground probe stays in contact */
 const GROUNDED_BIAS = -0.001
 
@@ -48,9 +46,9 @@ export class FPSController {
     yaw = 0
     pitch = 0
 
-    movementSpeed = 8
-    frictionCoefficient = 0.99
-    rotationSpeed = 0.05
+    movementSpeed = 80
+    frictionCoefficient = 0.9
+    rotationSpeed = 0.5
 
     /** physics binding; assign after construction to switch fly → grounded */
     character?: ICharacterController
@@ -216,7 +214,7 @@ export class FPSController {
      * integrated in real seconds.
      */
     #updateGrounded(transform: IGameObject['transform'], deltaTime: number) {
-        const dtSeconds = deltaTime * DT_TO_SECONDS
+        const dtSeconds = deltaTime
 
         // rotation only — preserve the physics-synced position column
         const position = vec3.copy(transform.position)

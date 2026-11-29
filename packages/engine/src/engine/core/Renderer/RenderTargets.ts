@@ -206,7 +206,7 @@ export class RenderTargets {
         this.#depth = createTextureView(context.depthTextureFormat)
         this.#normal = createTextureView('rgba16float')
         this.#albedo = createTextureView()
-        this.#emission = createTextureView()
+        this.#emission = createTextureView('rgba16float')
         this.#metallicRoughness = createTextureView()
         // HDR target of the lighting pass, consumed by the tonemapping post pass.
         // Not part of the geometry MRT set, so it does not count against

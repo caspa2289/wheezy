@@ -78,6 +78,16 @@ export class BindGroupLayouts {
                     visibility: GPUShaderStage.VERTEX,
                     buffer: { type: 'read-only-storage' },
                 },
+                {
+                    binding: 2,
+                    visibility: GPUShaderStage.VERTEX,
+                    buffer: { type: 'read-only-storage' },
+                },
+                {
+                    binding: 3,
+                    visibility: GPUShaderStage.VERTEX,
+                    buffer: { type: 'read-only-storage' },
+                },
             ],
         })
 
@@ -163,14 +173,6 @@ export class BindGroupLayouts {
                     },
                 },
                 {
-                    binding: 6,
-                    visibility: GPUShaderStage.FRAGMENT,
-                    texture: {
-                        sampleType,
-                        viewDimension: 'cube',
-                    },
-                },
-                {
                     binding: 7,
                     visibility: GPUShaderStage.FRAGMENT,
                     texture: {
@@ -194,11 +196,6 @@ export class BindGroupLayouts {
                 },
                 {
                     binding: 11,
-                    visibility: GPUShaderStage.FRAGMENT,
-                    sampler: {},
-                },
-                {
-                    binding: 13,
                     visibility: GPUShaderStage.FRAGMENT,
                     sampler: {},
                 },

@@ -1,13 +1,30 @@
-import { type GLTFAccessor, type IMesh, type IScene } from '../../types'
+import { vec3 } from 'wgpu-matrix'
+import {
+    type GLTFAccessor,
+    type IMaterial,
+    type IMesh,
+    type IScene,
+} from '../../types'
 import { type IMeshRenderData } from '../../types/core/MeshRenderDataStorage'
 import { type BindGroupLayouts } from './BindGroupLayouts'
-import { type Environment } from './Environment'
 import { type AnimPipelineOptions, type Pipelines } from './Pipelines'
 import { type SkinningUploader } from './SkinningUploader'
 import { MAX_MORPH_TARGETS } from './constants'
 
 export const alignTo = (val: number, align: number) => {
     return Math.floor((val + align - 1) / align) * align
+}
+
+interface SharedBuffer {
+    buffer: GPUBuffer
+    references: number
+}
+
+interface SharedMaterial {
+    params: GPUBuffer
+    group: GPUBindGroup
+    sortId: number
+    references: number
 }
 
 /**
@@ -21,42 +38,71 @@ export class MeshGpuData {
     #device: GPUDevice
     #layouts: BindGroupLayouts
     #pipelines: Pipelines
-    #environment: Environment
     #skinning: SkinningUploader
-    #scenes = new Set<IScene>()
+    #buffers = new WeakMap<ArrayBuffer, Map<string, SharedBuffer>>()
+    #bufferOwners = new Map<GPUBuffer, { source: ArrayBuffer; key: string }>()
+    #materials = new Map<IMaterial, SharedMaterial>()
+    #objectIds = new WeakMap<object, number>()
+    #nextObjectId = 1
     #nextMaterialSortId = 1
 
     constructor(
         device: GPUDevice,
         layouts: BindGroupLayouts,
         pipelines: Pipelines,
-        environment: Environment,
         skinning: SkinningUploader
     ) {
         this.#device = device
         this.#layouts = layouts
         this.#pipelines = pipelines
-        this.#environment = environment
         this.#skinning = skinning
     }
 
     #createMeshBuffer(accessor: GLTFAccessor, scene: IScene) {
+        const source = scene.bufferStorage.buffers.get(
+            accessor.bufferId
+        ) as ArrayBuffer
+        const key = `${accessor.byteOffset}:${accessor.byteLength}:${accessor.usage}`
+        let variants = this.#buffers.get(source)
+        if (!variants) {
+            variants = new Map()
+            this.#buffers.set(source, variants)
+        }
+        const existing = variants.get(key)
+        if (existing) {
+            existing.references++
+            return existing.buffer
+        }
+
         const view = new Uint8Array(
-            scene.bufferStorage.buffers.get(accessor.bufferId) as ArrayBuffer,
+            source,
             accessor.byteOffset,
             accessor.byteLength
         )
-
         const buffer = this.#device.createBuffer({
             size: alignTo(accessor.byteLength, 4),
             usage: accessor.usage,
             mappedAtCreation: true,
         })
-
         new Uint8Array(buffer.getMappedRange()).set(view)
         buffer.unmap()
-
+        variants.set(key, { buffer, references: 1 })
+        this.#bufferOwners.set(buffer, { source, key })
         return buffer
+    }
+
+    #releaseBuffer(buffer: GPUBuffer) {
+        const owner = this.#bufferOwners.get(buffer)
+        if (!owner) {
+            return
+        }
+        const shared = this.#buffers.get(owner.source)?.get(owner.key)
+        if (!shared || --shared.references > 0) {
+            return
+        }
+        buffer.destroy()
+        this.#bufferOwners.delete(buffer)
+        this.#buffers.get(owner.source)?.delete(owner.key)
     }
 
     #createMaterialBindGroup(mesh: IMesh, materialParamsBuffer: GPUBuffer) {
@@ -68,7 +114,7 @@ export class MeshGpuData {
                     binding: 0,
                     resource: {
                         buffer: materialParamsBuffer,
-                        size: 8 * 4,
+                        size: 12 * 4,
                     },
                 },
                 {
@@ -86,10 +132,6 @@ export class MeshGpuData {
                 {
                     binding: 4,
                     resource: mesh.material?.occlusionTexture.view,
-                },
-                {
-                    binding: 6,
-                    resource: this.#environment.skyboxCubeView,
                 },
                 {
                     binding: 7,
@@ -112,10 +154,6 @@ export class MeshGpuData {
                     resource: mesh.material.occlusionTexture.sampler,
                 },
                 {
-                    binding: 13,
-                    resource: this.#environment.skyboxSampler,
-                },
-                {
                     binding: 14,
                     resource: mesh.material?.emissiveTexture.sampler,
                 },
@@ -123,38 +161,55 @@ export class MeshGpuData {
         })
     }
 
-    public updateSkyboxBindGroups() {
-        for (const scene of this.#scenes) {
-            for (const entry of scene.meshRenderDataStorage.data.values()) {
-                entry.materialBindGroup = this.#createMaterialBindGroup(
-                    entry.mesh,
-                    entry.materialParamsBuffer
-                )
-            }
+    #objectId(object: object) {
+        let id = this.#objectIds.get(object)
+        if (!id) {
+            id = this.#nextObjectId++
+            this.#objectIds.set(object, id)
         }
+        return id
     }
 
-    public buildRenderPipeline(mesh: IMesh, scene: IScene) {
-        const device = this.#device
-        this.#scenes.add(scene)
-
-        const materialParamsBuffer = device.createBuffer({
-            size: 8 * 4,
+    #acquireMaterial(mesh: IMesh): SharedMaterial {
+        const existing = this.#materials.get(mesh.material)
+        if (existing) {
+            existing.references++
+            return existing
+        }
+        const params = this.#device.createBuffer({
+            size: 12 * 4,
             usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
             mappedAtCreation: true,
         })
-        const params = new Float32Array(materialParamsBuffer.getMappedRange())
-        params.set(mesh.material.baseColorFactor, 0)
-        params.set(
-            [mesh.material.metallicFactor, mesh.material.roughnessFactor],
-            4
-        )
-        materialParamsBuffer.unmap()
+        const floats = new Float32Array(params.getMappedRange())
+        floats.set(mesh.material.baseColorFactor, 0)
+        floats.set(mesh.material.emissiveFactor, 4)
+        floats[7] = mesh.material.metallicFactor
+        floats[8] = mesh.material.roughnessFactor
+        params.unmap()
+        const shared = {
+            params,
+            group: this.#createMaterialBindGroup(mesh, params),
+            sortId: this.#nextMaterialSortId++,
+            references: 1,
+        }
+        this.#materials.set(mesh.material, shared)
+        return shared
+    }
 
-        const materialBindGroup = this.#createMaterialBindGroup(
-            mesh,
-            materialParamsBuffer
-        )
+    #releaseMaterial(material: IMaterial) {
+        const shared = this.#materials.get(material)
+        if (!shared || --shared.references > 0) {
+            return
+        }
+        shared.params.destroy()
+        this.#materials.delete(material)
+    }
+
+    public buildRenderPipeline(mesh: IMesh, scene: IScene) {
+        const sharedMaterial = this.#acquireMaterial(mesh)
+        const materialParamsBuffer = sharedMaterial.params
+        const materialBindGroup = sharedMaterial.group
 
         // skinning + morph registration: palette run, morph block and the
         // shared anim-draw slot carrying both base indices for this mesh.
@@ -203,7 +258,8 @@ export class MeshGpuData {
                         scene
                     )
                     morphParamsBuffer = this.#skinning.createMeshParamsBuffer(
-                        mesh.morphTargets!.vertexCount
+                        mesh.morphTargets!.vertexCount,
+                        mesh.morphTargets!.targetCount
                     )
                 }
                 skinParamsBindGroup = this.#skinning.createMeshBindGroup(
@@ -234,12 +290,15 @@ export class MeshGpuData {
             animOptions
         )
 
+        const geometryPipeline =
+            this.#pipelines.getGeometryPipeline(animOptions)
         const meshDataEntry: IMeshRenderData = {
-            mesh,
+            material: mesh.material,
+            batchKey: '',
             materialParamsBuffer,
             materialBindGroup,
             shadowRenderPipeline: shadowPipeline.pipeline,
-            geometryPipeline: this.#pipelines.getGeometryPipeline(animOptions),
+            geometryPipeline,
             positionsBuffer: this.#createMeshBuffer(mesh.positions, scene),
             textureCoordinatesBuffer: this.#createMeshBuffer(
                 mesh.textureCoordinates,
@@ -257,10 +316,24 @@ export class MeshGpuData {
             morphParamsBuffer,
             // assigned per frame by the scene traversal
             nodeIndex: 0,
-            materialSortId: this.#nextMaterialSortId++,
+            worldCenter: vec3.create(),
+            worldRadius: Number.NaN,
+            materialSortId: sharedMaterial.sortId,
             shadowPipelineSortId: shadowPipeline.sortId,
         }
 
+        meshDataEntry.batchKey =
+            skinning || morphCount > 0
+                ? `unique:${mesh.id}`
+                : [
+                      sharedMaterial.sortId,
+                      this.#objectId(geometryPipeline),
+                      this.#objectId(meshDataEntry.positionsBuffer),
+                      this.#objectId(meshDataEntry.textureCoordinatesBuffer),
+                      this.#objectId(meshDataEntry.normalsBuffer),
+                      this.#objectId(meshDataEntry.tangentsBuffer),
+                      this.#objectId(meshDataEntry.indicesBuffer),
+                  ].join(':')
         scene.meshRenderDataStorage.data.set(mesh.id, meshDataEntry)
         mesh.isPipelineBuilt = true
     }
@@ -277,7 +350,7 @@ export class MeshGpuData {
     }
 
     /**
-     * Re-uploads the material factors (baseColorFactor, metallic, roughness)
+     * Re-uploads the shared material factors (base color, emission, metallic, roughness)
      * into the mesh's existing params buffer after the material object was
      * mutated in place. No-op when the mesh has no GPU entry yet.
      */
@@ -286,10 +359,11 @@ export class MeshGpuData {
         if (!entry) {
             return
         }
-        const params = new Float32Array(8)
+        const params = new Float32Array(12)
         params.set(mesh.material.baseColorFactor, 0)
-        params[4] = mesh.material.metallicFactor
-        params[5] = mesh.material.roughnessFactor
+        params.set(mesh.material.emissiveFactor, 4)
+        params[7] = mesh.material.metallicFactor
+        params[8] = mesh.material.roughnessFactor
         this.#device.queue.writeBuffer(entry.materialParamsBuffer, 0, params)
     }
 
@@ -302,7 +376,6 @@ export class MeshGpuData {
             this.#releaseEntry(scene, meshId)
         }
         this.#skinning.releaseSkins(scene.skins)
-        this.#scenes.delete(scene)
     }
 
     #releaseEntry(scene: IScene, meshId: string) {
@@ -310,18 +383,18 @@ export class MeshGpuData {
         if (!entry) {
             return
         }
-        entry.positionsBuffer.destroy()
-        entry.indicesBuffer.destroy()
-        entry.textureCoordinatesBuffer.destroy()
-        entry.normalsBuffer.destroy()
-        entry.tangentsBuffer.destroy()
-        entry.materialParamsBuffer.destroy()
+        this.#releaseBuffer(entry.positionsBuffer)
+        this.#releaseBuffer(entry.indicesBuffer)
+        this.#releaseBuffer(entry.textureCoordinatesBuffer)
+        this.#releaseBuffer(entry.normalsBuffer)
+        this.#releaseBuffer(entry.tangentsBuffer)
+        this.#releaseMaterial(entry.material)
         // joints/weights point at the shared zero dummies for unskinned meshes
         if (entry.jointsBuffer !== this.#skinning.dummyJointsBuffer) {
-            entry.jointsBuffer.destroy()
+            this.#releaseBuffer(entry.jointsBuffer)
         }
         if (entry.weightsBuffer !== this.#skinning.dummyWeightsBuffer) {
-            entry.weightsBuffer.destroy()
+            this.#releaseBuffer(entry.weightsBuffer)
         }
         entry.morphDeltasBuffer?.destroy()
         entry.morphParamsBuffer?.destroy()
@@ -395,7 +468,8 @@ export class MeshGpuData {
     encodeMesh(
         mesh: IMesh,
         entry: IMeshRenderData,
-        pass: GPURenderPassEncoder
+        pass: GPURenderPassEncoder,
+        instanceCount = 1
     ) {
         pass.setVertexBuffer(
             0,
@@ -426,7 +500,7 @@ export class MeshGpuData {
             0,
             mesh.indices.byteLength
         )
-        pass.drawIndexed(mesh.indices.count)
+        pass.drawIndexed(mesh.indices.count, instanceCount)
     }
 
     encodeMeshShadow(

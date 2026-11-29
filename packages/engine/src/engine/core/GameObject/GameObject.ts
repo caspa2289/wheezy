@@ -36,12 +36,7 @@ export class GameObject
     }
 
     get transform() {
-        //FIXME: find a less dumb way to do it
-        if (this.#transform) {
-            return this.#transform
-        }
-
-        return this.getComponent(EntityTypes.transform) as ITransform
+        return this.#transform as ITransform
     }
 
     get animator(): IAnimator | undefined {
@@ -50,9 +45,15 @@ export class GameObject
 
     public addComponent(component: IComponent<EntityTypes>) {
         this.#components.set(component.id, component)
+        if (component.type === EntityTypes.transform) {
+            this.#transform = component as ITransform
+        }
     }
 
     public removeComponent(id: EntityID) {
+        if (this.#transform?.id === id) {
+            this.#transform = undefined
+        }
         this.#components.delete(id)
     }
 

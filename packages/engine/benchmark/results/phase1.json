@@ -1,0 +1,1142 @@
+{
+    "label": "phase1",
+    "timestamp": "2026-11-28T17:14:11.571Z",
+    "viewport": {
+        "width": 1280,
+        "height": 720,
+        "deviceScaleFactor": 1
+    },
+    "frames": 120,
+    "warmup": 30,
+    "results": [
+        {
+            "scenario": "geometry",
+            "frames": 120,
+            "frame": {
+                "mean": 24.7225,
+                "median": 16.900000000000546,
+                "p95": 33.5,
+                "count": 120
+            },
+            "metrics": {
+                "gpu geometry": {
+                    "mean": 2.8158634666666655,
+                    "median": 2.752512,
+                    "p95": 3.2768,
+                    "count": 30
+                },
+                "gpu lighting": {
+                    "mean": 1.8262698666666672,
+                    "median": 1.835008,
+                    "p95": 1.900544,
+                    "count": 30
+                },
+                "gpu skybox": {
+                    "mean": 0.4347221333333335,
+                    "median": 0.458752,
+                    "p95": 0.458752,
+                    "count": 30
+                },
+                "gpu tonemap": {
+                    "mean": 0.8759978666666665,
+                    "median": 0.851968,
+                    "p95": 0.917504,
+                    "count": 30
+                },
+                "gpu fxaa": {
+                    "mean": 1.0682368000000002,
+                    "median": 1.048576,
+                    "p95": 1.114112,
+                    "count": 30
+                },
+                "frame": {
+                    "mean": 24.7225,
+                    "median": 16.900000000000546,
+                    "p95": 33.5,
+                    "count": 120
+                },
+                "fps": {
+                    "mean": 45.806837949236794,
+                    "median": 59.17159763313737,
+                    "p95": 60.240963855423665,
+                    "count": 120
+                },
+                "sceneUpdate": {
+                    "mean": 0.0016666666604578495,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "animation": {
+                    "mean": 0.008333333364377419,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "physics": {
+                    "mean": 0.0008333333302289247,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "audio": {
+                    "mean": 0.0041666666821887095,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "uploads": {
+                    "mean": 0.15583333343577882,
+                    "median": 0.10000000149011612,
+                    "p95": 0.30000000074505806,
+                    "count": 120
+                },
+                "traverse": {
+                    "mean": 1.1383333332215746,
+                    "median": 1,
+                    "p95": 2,
+                    "count": 120
+                },
+                "encode": {
+                    "mean": 5.484166666601474,
+                    "median": 4.799999998882413,
+                    "p95": 7.400000000372529,
+                    "count": 120
+                },
+                "submit": {
+                    "mean": 0.06416666680015623,
+                    "median": 0.09999999962747097,
+                    "p95": 0.19999999925494194,
+                    "count": 120
+                }
+            },
+            "drawCallsPerFrame": 2000,
+            "trianglesPerFrame": 24000,
+            "computeDispatchesPerFrame": 0,
+            "uploadBytesPerFrame": 147096,
+            "resources": {
+                "texturesCreated": 0,
+                "texturesDestroyed": 0,
+                "textureBytesCreated": 0,
+                "textureBytesDestroyed": 0,
+                "buffersCreated": 0,
+                "buffersDestroyed": 0,
+                "bufferBytesCreated": 0,
+                "bufferBytesDestroyed": 0,
+                "liveTextureBytes": 16,
+                "liveBufferBytes": 912000
+            },
+            "heapBeforeGC": 17907158,
+            "extra": {},
+            "heapAfterGC": 15633783,
+            "issues": []
+        },
+        {
+            "scenario": "lights",
+            "frames": 120,
+            "frame": {
+                "mean": 26.111666666666665,
+                "median": 16.799999999999272,
+                "p95": 65.59999999999854,
+                "count": 120
+            },
+            "metrics": {
+                "frame": {
+                    "mean": 26.111666666666665,
+                    "median": 16.799999999999272,
+                    "p95": 65.59999999999854,
+                    "count": 120
+                },
+                "fps": {
+                    "mean": 47.788767192073806,
+                    "median": 59.523809523812105,
+                    "p95": 60.60606060606061,
+                    "count": 120
+                },
+                "sceneUpdate": {
+                    "mean": 0.003333333320915699,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "animation": {
+                    "mean": 0.010833333370586236,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "physics": {
+                    "mean": 0.006666666657353441,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "audio": {
+                    "mean": 0.011666666731859248,
+                    "median": 0,
+                    "p95": 0.10000000149011612,
+                    "count": 120
+                },
+                "uploads": {
+                    "mean": 0.9425000000434617,
+                    "median": 0.7000000011175871,
+                    "p95": 3.099999999627471,
+                    "count": 120
+                },
+                "traverse": {
+                    "mean": 0.8816666666263093,
+                    "median": 0.5,
+                    "p95": 3.599999999627471,
+                    "count": 120
+                },
+                "encode": {
+                    "mean": 2.8908333333209155,
+                    "median": 2.199999999254942,
+                    "p95": 7.700000001117587,
+                    "count": 120
+                },
+                "submit": {
+                    "mean": 0.13083333329608043,
+                    "median": 0.09999999962747097,
+                    "p95": 0.5,
+                    "count": 120
+                },
+                "gpu geometry": {
+                    "mean": 0.672606315789474,
+                    "median": 0.458752,
+                    "p95": 1.835008,
+                    "count": 19
+                },
+                "gpu shadow": {
+                    "mean": 0,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 19
+                },
+                "gpu culling": {
+                    "mean": 10.485759999999999,
+                    "median": 9.109504,
+                    "p95": 17.498112,
+                    "count": 19
+                },
+                "gpu lighting": {
+                    "mean": 10.220166736842106,
+                    "median": 9.633792,
+                    "p95": 14.811136,
+                    "count": 19
+                },
+                "gpu skybox": {
+                    "mean": 0.538085052631579,
+                    "median": 0.524288,
+                    "p95": 0.786432,
+                    "count": 19
+                },
+                "gpu tonemap": {
+                    "mean": 0.6415629473684215,
+                    "median": 0.589824,
+                    "p95": 0.98304,
+                    "count": 19
+                },
+                "gpu fxaa": {
+                    "mean": 0.6381136842105267,
+                    "median": 0.524288,
+                    "p95": 0.98304,
+                    "count": 19
+                }
+            },
+            "drawCallsPerFrame": 600,
+            "trianglesPerFrame": 7200,
+            "computeDispatchesPerFrame": 2,
+            "uploadBytesPerFrame": 68248,
+            "resources": {
+                "texturesCreated": 0,
+                "texturesDestroyed": 0,
+                "textureBytesCreated": 0,
+                "textureBytesDestroyed": 0,
+                "buffersCreated": 0,
+                "buffersDestroyed": 0,
+                "bufferBytesCreated": 0,
+                "bufferBytesDestroyed": 0,
+                "liveTextureBytes": 16,
+                "liveBufferBytes": 273600
+            },
+            "heapBeforeGC": 15236183,
+            "extra": {},
+            "heapAfterGC": 14490995,
+            "issues": []
+        },
+        {
+            "scenario": "shadows",
+            "frames": 120,
+            "frame": {
+                "mean": 19.029166666666665,
+                "median": 16.700000000000728,
+                "p95": 33.399999999999636,
+                "count": 120
+            },
+            "metrics": {
+                "frame": {
+                    "mean": 19.029166666666665,
+                    "median": 16.700000000000728,
+                    "p95": 33.399999999999636,
+                    "count": 120
+                },
+                "fps": {
+                    "mean": 55.74904539845304,
+                    "median": 59.88023952095548,
+                    "p95": 60.60606060606061,
+                    "count": 120
+                },
+                "sceneUpdate": {
+                    "mean": 0,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "animation": {
+                    "mean": 0.005000000012417635,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "physics": {
+                    "mean": 0.003333333320915699,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "audio": {
+                    "mean": 0.0008333333302289247,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "uploads": {
+                    "mean": 0.20083333329918485,
+                    "median": 0.19999999925494194,
+                    "p95": 0.30000000074505806,
+                    "count": 120
+                },
+                "traverse": {
+                    "mean": 0.6616666667318593,
+                    "median": 0.6000000014901161,
+                    "p95": 1,
+                    "count": 120
+                },
+                "encode": {
+                    "mean": 5.53250000004967,
+                    "median": 5.400000000372529,
+                    "p95": 7.800000000745058,
+                    "count": 120
+                },
+                "submit": {
+                    "mean": 0.04583333333333333,
+                    "median": 0,
+                    "p95": 0.10000000149011612,
+                    "count": 120
+                },
+                "gpu geometry": {
+                    "mean": 1.1490645333333334,
+                    "median": 1.114112,
+                    "p95": 1.507328,
+                    "count": 30
+                },
+                "gpu shadow": {
+                    "mean": 0.8497834666666665,
+                    "median": 0.851968,
+                    "p95": 0.917504,
+                    "count": 30
+                },
+                "gpu culling": {
+                    "mean": 0.30801920000000005,
+                    "median": 0.32768,
+                    "p95": 0.32768,
+                    "count": 30
+                },
+                "gpu lighting": {
+                    "mean": 1.6252927999999995,
+                    "median": 1.6384,
+                    "p95": 1.6384,
+                    "count": 30
+                },
+                "gpu skybox": {
+                    "mean": 0.7077887999999999,
+                    "median": 0.720896,
+                    "p95": 0.720896,
+                    "count": 30
+                },
+                "gpu tonemap": {
+                    "mean": 0.8847360000000001,
+                    "median": 0.917504,
+                    "p95": 0.917504,
+                    "count": 30
+                },
+                "gpu fxaa": {
+                    "mean": 0.9109504000000002,
+                    "median": 0.917504,
+                    "p95": 0.98304,
+                    "count": 30
+                }
+            },
+            "drawCallsPerFrame": 3200,
+            "trianglesPerFrame": 38400,
+            "computeDispatchesPerFrame": 2,
+            "uploadBytesPerFrame": 70648,
+            "resources": {
+                "texturesCreated": 0,
+                "texturesDestroyed": 0,
+                "textureBytesCreated": 0,
+                "textureBytesDestroyed": 0,
+                "buffersCreated": 0,
+                "buffersDestroyed": 0,
+                "bufferBytesCreated": 0,
+                "bufferBytesDestroyed": 0,
+                "liveTextureBytes": 16,
+                "liveBufferBytes": 364800
+            },
+            "heapBeforeGC": 15447759,
+            "extra": {},
+            "heapAfterGC": 14961591,
+            "issues": []
+        },
+        {
+            "scenario": "skinning",
+            "frames": 120,
+            "frame": {
+                "mean": 16.66833333333334,
+                "median": 16.700000000000728,
+                "p95": 16.900000000001455,
+                "count": 120
+            },
+            "metrics": {
+                "gpu geometry": {
+                    "mean": 0.021299199999999994,
+                    "median": 0,
+                    "p95": 0.065536,
+                    "count": 120
+                },
+                "gpu lighting": {
+                    "mean": 0.7476565333333336,
+                    "median": 0.720896,
+                    "p95": 0.98304,
+                    "count": 120
+                },
+                "gpu skybox": {
+                    "mean": 0.9349802666666664,
+                    "median": 0.851968,
+                    "p95": 1.114112,
+                    "count": 120
+                },
+                "gpu tonemap": {
+                    "mean": 0.9065813333333315,
+                    "median": 0.917504,
+                    "p95": 0.98304,
+                    "count": 120
+                },
+                "gpu fxaa": {
+                    "mean": 0.8262997333333334,
+                    "median": 0.851968,
+                    "p95": 0.851968,
+                    "count": 120
+                },
+                "frame": {
+                    "mean": 16.66833333333334,
+                    "median": 16.700000000000728,
+                    "p95": 16.900000000001455,
+                    "count": 120
+                },
+                "fps": {
+                    "mean": 59.998579588718265,
+                    "median": 59.88023952095548,
+                    "p95": 60.97560975609215,
+                    "count": 120
+                },
+                "sceneUpdate": {
+                    "mean": 0.0008333333302289247,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "animation": {
+                    "mean": 0.007499999987582366,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "physics": {
+                    "mean": 0.006666666657353441,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "audio": {
+                    "mean": 0.004166666666666667,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "uploads": {
+                    "mean": 0.12750000002173087,
+                    "median": 0.09999999962747097,
+                    "p95": 0.2000000011175871,
+                    "count": 120
+                },
+                "traverse": {
+                    "mean": 0.17833333336748183,
+                    "median": 0.19999999925494194,
+                    "p95": 0.40000000037252903,
+                    "count": 120
+                },
+                "encode": {
+                    "mean": 0.6866666666852931,
+                    "median": 0.6000000014901161,
+                    "p95": 1.200000001117587,
+                    "count": 120
+                },
+                "submit": {
+                    "mean": 0.05750000000310441,
+                    "median": 0.09999999962747097,
+                    "p95": 0.19999999925494194,
+                    "count": 120
+                }
+            },
+            "drawCallsPerFrame": 128,
+            "trianglesPerFrame": 1536,
+            "computeDispatchesPerFrame": 0,
+            "uploadBytesPerFrame": 28312,
+            "resources": {
+                "texturesCreated": 0,
+                "texturesDestroyed": 0,
+                "textureBytesCreated": 0,
+                "textureBytesDestroyed": 0,
+                "buffersCreated": 0,
+                "buffersDestroyed": 0,
+                "bufferBytesCreated": 0,
+                "bufferBytesDestroyed": 0,
+                "liveTextureBytes": 16,
+                "liveBufferBytes": 82944
+            },
+            "heapBeforeGC": 15684881,
+            "extra": {},
+            "heapAfterGC": 14139357,
+            "issues": []
+        },
+        {
+            "scenario": "morph",
+            "frames": 120,
+            "frame": {
+                "mean": 16.66833333333334,
+                "median": 16.700000000000728,
+                "p95": 17.099999999998545,
+                "count": 120
+            },
+            "metrics": {
+                "gpu geometry": {
+                    "mean": 0.19278506666666673,
+                    "median": 0.196608,
+                    "p95": 0.262144,
+                    "count": 120
+                },
+                "gpu lighting": {
+                    "mean": 0.8841898666666673,
+                    "median": 0.851968,
+                    "p95": 1.114112,
+                    "count": 120
+                },
+                "gpu skybox": {
+                    "mean": 0.8841898666666662,
+                    "median": 0.851968,
+                    "p95": 1.048576,
+                    "count": 120
+                },
+                "gpu tonemap": {
+                    "mean": 0.9218730666666649,
+                    "median": 0.917504,
+                    "p95": 0.98304,
+                    "count": 120
+                },
+                "gpu fxaa": {
+                    "mean": 0.8437759999999996,
+                    "median": 0.851968,
+                    "p95": 0.851968,
+                    "count": 120
+                },
+                "frame": {
+                    "mean": 16.66833333333334,
+                    "median": 16.700000000000728,
+                    "p95": 17.099999999998545,
+                    "count": 120
+                },
+                "fps": {
+                    "mean": 60.00296151959738,
+                    "median": 59.88023952095548,
+                    "p95": 61.34969325153648,
+                    "count": 120
+                },
+                "sceneUpdate": {
+                    "mean": 0.029999999981373548,
+                    "median": 0,
+                    "p95": 0.10000000149011612,
+                    "count": 120
+                },
+                "animation": {
+                    "mean": 0.012500000015522043,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "physics": {
+                    "mean": 0.005000000012417635,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "audio": {
+                    "mean": 0.007500000003104409,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "uploads": {
+                    "mean": 0.12999999996585151,
+                    "median": 0.09999999962747097,
+                    "p95": 0.2000000011175871,
+                    "count": 120
+                },
+                "traverse": {
+                    "mean": 0.1866666667163372,
+                    "median": 0.19999999925494194,
+                    "p95": 0.3999999985098839,
+                    "count": 120
+                },
+                "encode": {
+                    "mean": 0.749166666623205,
+                    "median": 0.6000000014901161,
+                    "p95": 1.299999998882413,
+                    "count": 120
+                },
+                "submit": {
+                    "mean": 0.07333333329297602,
+                    "median": 0.09999999962747097,
+                    "p95": 0.2000000011175871,
+                    "count": 120
+                }
+            },
+            "drawCallsPerFrame": 128,
+            "trianglesPerFrame": 1536,
+            "computeDispatchesPerFrame": 0,
+            "uploadBytesPerFrame": 31384,
+            "resources": {
+                "texturesCreated": 0,
+                "texturesDestroyed": 0,
+                "textureBytesCreated": 0,
+                "textureBytesDestroyed": 0,
+                "buffersCreated": 0,
+                "buffersDestroyed": 0,
+                "bufferBytesCreated": 0,
+                "bufferBytesDestroyed": 0,
+                "liveTextureBytes": 16,
+                "liveBufferBytes": 109568
+            },
+            "heapBeforeGC": 15282152,
+            "extra": {},
+            "heapAfterGC": 14428268,
+            "issues": []
+        },
+        {
+            "scenario": "scripts",
+            "frames": 120,
+            "frame": {
+                "mean": 16.667499999999986,
+                "median": 16.69999999999709,
+                "p95": 17.099999999998545,
+                "count": 120
+            },
+            "metrics": {
+                "gpu geometry": {
+                    "mean": 1.6613376000000004,
+                    "median": 1.507328,
+                    "p95": 2.031616,
+                    "count": 60
+                },
+                "gpu lighting": {
+                    "mean": 1.541188266666667,
+                    "median": 1.507328,
+                    "p95": 1.6384,
+                    "count": 60
+                },
+                "gpu skybox": {
+                    "mean": 0.6116693333333337,
+                    "median": 0.589824,
+                    "p95": 0.65536,
+                    "count": 60
+                },
+                "gpu tonemap": {
+                    "mean": 0.8967509333333336,
+                    "median": 0.917504,
+                    "p95": 0.98304,
+                    "count": 60
+                },
+                "gpu fxaa": {
+                    "mean": 0.969932800000001,
+                    "median": 0.98304,
+                    "p95": 0.98304,
+                    "count": 60
+                },
+                "frame": {
+                    "mean": 16.667499999999986,
+                    "median": 16.69999999999709,
+                    "p95": 17.099999999998545,
+                    "count": 120
+                },
+                "fps": {
+                    "mean": 60.0084419667155,
+                    "median": 59.880239520968516,
+                    "p95": 61.34969325153648,
+                    "count": 120
+                },
+                "sceneUpdate": {
+                    "mean": 0.0016666666604578495,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "animation": {
+                    "mean": 0.0933333332495143,
+                    "median": 0.09999999962747097,
+                    "p95": 0.19999999925494194,
+                    "count": 120
+                },
+                "physics": {
+                    "mean": 0.002499999990686774,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "audio": {
+                    "mean": 0.004999999981373548,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "uploads": {
+                    "mean": 0.0941666667504857,
+                    "median": 0.09999999962747097,
+                    "p95": 0.2000000011175871,
+                    "count": 120
+                },
+                "traverse": {
+                    "mean": 0.6583333334264656,
+                    "median": 0.599999999627471,
+                    "p95": 1.199999999254942,
+                    "count": 120
+                },
+                "encode": {
+                    "mean": 2.742500000012418,
+                    "median": 2.699999999254942,
+                    "p95": 3.400000000372529,
+                    "count": 120
+                },
+                "submit": {
+                    "mean": 0.047499999947225056,
+                    "median": 0,
+                    "p95": 0.10000000149011612,
+                    "count": 120
+                }
+            },
+            "drawCallsPerFrame": 1000,
+            "trianglesPerFrame": 12000,
+            "computeDispatchesPerFrame": 0,
+            "uploadBytesPerFrame": 83096,
+            "resources": {
+                "texturesCreated": 0,
+                "texturesDestroyed": 0,
+                "textureBytesCreated": 0,
+                "textureBytesDestroyed": 0,
+                "buffersCreated": 0,
+                "buffersDestroyed": 0,
+                "bufferBytesCreated": 0,
+                "bufferBytesDestroyed": 0,
+                "liveTextureBytes": 16,
+                "liveBufferBytes": 456000
+            },
+            "heapBeforeGC": 17433532,
+            "extra": {},
+            "heapAfterGC": 15944992,
+            "issues": []
+        },
+        {
+            "scenario": "physics",
+            "frames": 120,
+            "frame": {
+                "mean": 16.66833333333334,
+                "median": 16.700000000000728,
+                "p95": 17,
+                "count": 120
+            },
+            "metrics": {
+                "gpu geometry": {
+                    "mean": 0.20431811764705884,
+                    "median": 0.196608,
+                    "p95": 0.262144,
+                    "count": 119
+                },
+                "gpu lighting": {
+                    "mean": 0.9334749579831935,
+                    "median": 0.917504,
+                    "p95": 1.179648,
+                    "count": 119
+                },
+                "gpu skybox": {
+                    "mean": 0.9097938823529411,
+                    "median": 0.917504,
+                    "p95": 1.048576,
+                    "count": 119
+                },
+                "gpu tonemap": {
+                    "mean": 0.9108953277310905,
+                    "median": 0.917504,
+                    "p95": 0.917504,
+                    "count": 119
+                },
+                "gpu fxaa": {
+                    "mean": 0.840953546218487,
+                    "median": 0.851968,
+                    "p95": 0.851968,
+                    "count": 119
+                },
+                "frame": {
+                    "mean": 16.66833333333334,
+                    "median": 16.700000000000728,
+                    "p95": 17,
+                    "count": 120
+                },
+                "fps": {
+                    "mean": 60.0030004507313,
+                    "median": 59.88023952095548,
+                    "p95": 61.34969325153648,
+                    "count": 120
+                },
+                "sceneUpdate": {
+                    "mean": 0.0033333333364377418,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "animation": {
+                    "mean": 0.01500000002173086,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "physics": {
+                    "mean": 0.9924999999813735,
+                    "median": 1,
+                    "p95": 1.6000000014901161,
+                    "count": 120
+                },
+                "audio": {
+                    "mean": 0.0125,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "uploads": {
+                    "mean": 0.12916666669771076,
+                    "median": 0.09999999962747097,
+                    "p95": 0.2000000011175871,
+                    "count": 120
+                },
+                "traverse": {
+                    "mean": 0.19000000002173087,
+                    "median": 0.19999999925494194,
+                    "p95": 0.5,
+                    "count": 120
+                },
+                "encode": {
+                    "mean": 0.997499999947225,
+                    "median": 1,
+                    "p95": 1.400000000372529,
+                    "count": 120
+                },
+                "submit": {
+                    "mean": 0.052499999990686774,
+                    "median": 0.09999999962747097,
+                    "p95": 0.10000000149011612,
+                    "count": 120
+                }
+            },
+            "drawCallsPerFrame": 200,
+            "trianglesPerFrame": 2400,
+            "computeDispatchesPerFrame": 0,
+            "uploadBytesPerFrame": 31896,
+            "resources": {
+                "texturesCreated": 0,
+                "texturesDestroyed": 0,
+                "textureBytesCreated": 0,
+                "textureBytesDestroyed": 0,
+                "buffersCreated": 0,
+                "buffersDestroyed": 0,
+                "bufferBytesCreated": 0,
+                "bufferBytesDestroyed": 0,
+                "liveTextureBytes": 16,
+                "liveBufferBytes": 91200
+            },
+            "heapBeforeGC": 18566624,
+            "extra": {},
+            "heapAfterGC": 15234556,
+            "issues": []
+        },
+        {
+            "scenario": "graph",
+            "frames": 120,
+            "frame": {
+                "mean": 16.66916666666669,
+                "median": 16.700000000000728,
+                "p95": 17,
+                "count": 120
+            },
+            "metrics": {
+                "gpu geometry": {
+                    "mean": 0.0016384000000000001,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "gpu lighting": {
+                    "mean": 0.6974122666666666,
+                    "median": 0.65536,
+                    "p95": 1.114112,
+                    "count": 120
+                },
+                "gpu skybox": {
+                    "mean": 1.052398933333333,
+                    "median": 1.048576,
+                    "p95": 1.507328,
+                    "count": 120
+                },
+                "gpu tonemap": {
+                    "mean": 0.9568255999999989,
+                    "median": 0.917504,
+                    "p95": 1.048576,
+                    "count": 120
+                },
+                "gpu fxaa": {
+                    "mean": 0.8333994666666665,
+                    "median": 0.851968,
+                    "p95": 0.851968,
+                    "count": 120
+                },
+                "frame": {
+                    "mean": 16.66916666666669,
+                    "median": 16.700000000000728,
+                    "p95": 17,
+                    "count": 120
+                },
+                "fps": {
+                    "mean": 59.99990835020184,
+                    "median": 59.88023952095548,
+                    "p95": 61.34969325153648,
+                    "count": 120
+                },
+                "sceneUpdate": {
+                    "mean": 0.003333333320915699,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "animation": {
+                    "mean": 0.014999999990686774,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "physics": {
+                    "mean": 0.009166666663562258,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "audio": {
+                    "mean": 0.004999999996895591,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "uploads": {
+                    "mean": 0.0941666666418314,
+                    "median": 0.09999999962747097,
+                    "p95": 0.2000000011175871,
+                    "count": 120
+                },
+                "traverse": {
+                    "mean": 0.4775000000217309,
+                    "median": 0.5,
+                    "p95": 0.6999999992549419,
+                    "count": 120
+                },
+                "encode": {
+                    "mean": 0.1916666664959242,
+                    "median": 0.19999999925494194,
+                    "p95": 0.30000000074505806,
+                    "count": 120
+                },
+                "submit": {
+                    "mean": 0.03499999997826914,
+                    "median": 0,
+                    "p95": 0.10000000149011612,
+                    "count": 120
+                }
+            },
+            "drawCallsPerFrame": 0,
+            "trianglesPerFrame": 0,
+            "computeDispatchesPerFrame": 0,
+            "uploadBytesPerFrame": 84632,
+            "resources": {
+                "texturesCreated": 0,
+                "texturesDestroyed": 0,
+                "textureBytesCreated": 0,
+                "textureBytesDestroyed": 0,
+                "buffersCreated": 0,
+                "buffersDestroyed": 0,
+                "bufferBytesCreated": 0,
+                "bufferBytesDestroyed": 0,
+                "liveTextureBytes": 0,
+                "liveBufferBytes": 0
+            },
+            "heapBeforeGC": 17371056,
+            "extra": {
+                "resolveDeep1000Ms": 41.19999999925494
+            },
+            "heapAfterGC": 16607780,
+            "issues": []
+        },
+        {
+            "scenario": "environment",
+            "frames": 120,
+            "frame": {
+                "mean": 16.667499999999986,
+                "median": 16.69999999999709,
+                "p95": 17,
+                "count": 120
+            },
+            "metrics": {
+                "gpu geometry": {
+                    "mean": 0.005461333333333334,
+                    "median": 0,
+                    "p95": 0.065536,
+                    "count": 120
+                },
+                "gpu lighting": {
+                    "mean": 0.7645866666666663,
+                    "median": 0.786432,
+                    "p95": 1.114112,
+                    "count": 120
+                },
+                "gpu skybox": {
+                    "mean": 1.0884437333333332,
+                    "median": 1.048576,
+                    "p95": 1.441792,
+                    "count": 120
+                },
+                "gpu tonemap": {
+                    "mean": 0.9469951999999993,
+                    "median": 0.917504,
+                    "p95": 0.98304,
+                    "count": 120
+                },
+                "gpu fxaa": {
+                    "mean": 0.8377685333333332,
+                    "median": 0.851968,
+                    "p95": 0.917504,
+                    "count": 120
+                },
+                "frame": {
+                    "mean": 16.667499999999986,
+                    "median": 16.69999999999709,
+                    "p95": 17,
+                    "count": 120
+                },
+                "fps": {
+                    "mean": 60.004547954687084,
+                    "median": 59.880239520968516,
+                    "p95": 61.34969325155017,
+                    "count": 120
+                },
+                "sceneUpdate": {
+                    "mean": 0.005833333342646559,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "animation": {
+                    "mean": 0.012499999984477957,
+                    "median": 0,
+                    "p95": 0.09999999962747097,
+                    "count": 120
+                },
+                "physics": {
+                    "mean": 0.0008333333457509677,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "audio": {
+                    "mean": 0.004166666697710752,
+                    "median": 0,
+                    "p95": 0,
+                    "count": 120
+                },
+                "uploads": {
+                    "mean": 0.09999999995343387,
+                    "median": 0.09999999962747097,
+                    "p95": 0.2000000011175871,
+                    "count": 120
+                },
+                "traverse": {
+                    "mean": 0.04583333334885538,
+                    "median": 0,
+                    "p95": 0.10000000149011612,
+                    "count": 120
+                },
+                "encode": {
+                    "mean": 0.19583333341094356,
+                    "median": 0.19999999925494194,
+                    "p95": 0.30000000074505806,
+                    "count": 120
+                },
+                "submit": {
+                    "mean": 0.040833333320915696,
+                    "median": 0,
+                    "p95": 0.10000000149011612,
+                    "count": 120
+                }
+            },
+            "drawCallsPerFrame": 1,
+            "trianglesPerFrame": 12,
+            "computeDispatchesPerFrame": 0,
+            "uploadBytesPerFrame": 19160,
+            "resources": {
+                "texturesCreated": 0,
+                "texturesDestroyed": 0,
+                "textureBytesCreated": 0,
+                "textureBytesDestroyed": 0,
+                "buffersCreated": 0,
+                "buffersDestroyed": 0,
+                "bufferBytesCreated": 0,
+                "bufferBytesDestroyed": 0,
+                "liveTextureBytes": 40,
+                "liveBufferBytes": 456
+            },
+            "heapBeforeGC": 15490616,
+            "extra": {
+                "environmentFirstMs": 79.40000000037253,
+                "environmentSecondMs": 75.59999999962747,
+                "environmentMeanMs": 76.35000000009313
+            },
+            "heapAfterGC": 15125476,
+            "issues": []
+        }
+    ],
+    "issues": []
+}

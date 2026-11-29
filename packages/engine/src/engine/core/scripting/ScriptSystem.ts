@@ -21,60 +21,84 @@ export class ScriptSystem implements IScriptSystem {
 
     #scene: IScene
     #records: IScriptRecord[] = []
+    #recordsByComponent = new Map<IScriptComponent, IScriptRecord>()
+    #updating = false
+    #mutated = false
 
     constructor(scene: IScene) {
         this.#scene = scene
     }
 
     register(component: IScriptComponent) {
-        this.#records.push({ component, started: false, failed: false })
+        const record = { component, started: false, failed: false }
+        this.#records.push(record)
+        this.#recordsByComponent.set(component, record)
     }
 
     unregister(component: IScriptComponent) {
-        const index = this.#records.findIndex(
-            (record) => record.component === component
-        )
-        if (index === -1) {
+        const record = this.#recordsByComponent.get(component)
+        if (!record) {
             return
         }
-        const [record] = this.#records.splice(index, 1)
-        this.#destroy(record!)
+        this.#recordsByComponent.delete(component)
+        if (this.#updating) {
+            this.#mutated = true
+        } else {
+            this.#records.splice(this.#records.indexOf(record), 1)
+        }
+        this.#destroy(record)
     }
 
     instanceOf(component: IScriptComponent) {
-        return this.#records.find((record) => record.component === component)
-            ?.instance
+        return this.#recordsByComponent.get(component)?.instance
     }
 
     update(dt: number) {
         if (!this.enabled) {
             return
         }
-        const records = [...this.#records]
-        for (const record of records) {
-            const component = record.component
-            if (
-                record.failed ||
-                !component.enabled ||
-                !this.#records.includes(record)
-            ) {
-                continue
+        const records = this.#records
+        const count = records.length
+        this.#updating = true
+        try {
+            for (let i = 0; i < count; i++) {
+                const record = records[i]!
+                const component = record.component
+                if (
+                    record.failed ||
+                    !component.enabled ||
+                    !this.#recordsByComponent.has(component)
+                ) {
+                    continue
+                }
+                if (!record.instance && !this.#instantiate(record)) {
+                    continue
+                }
+                const instance = record.instance!
+                try {
+                    if (!record.started) {
+                        record.started = true
+                        instance.onStart?.()
+                        if (!this.#recordsByComponent.has(component)) {
+                            continue
+                        }
+                    }
+                    instance.onUpdate?.(dt)
+                } catch (error) {
+                    this.#fail(record, error)
+                }
             }
-            if (!record.instance && !this.#instantiate(record)) {
-                continue
-            }
-            const instance = record.instance!
-            try {
-                if (!record.started) {
-                    record.started = true
-                    instance.onStart?.()
-                    if (!this.#records.includes(record)) {
-                        continue
+        } finally {
+            this.#updating = false
+            if (this.#mutated) {
+                let write = 0
+                for (const record of records) {
+                    if (this.#recordsByComponent.has(record.component)) {
+                        records[write++] = record
                     }
                 }
-                instance.onUpdate?.(dt)
-            } catch (error) {
-                this.#fail(record, error)
+                records.length = write
+                this.#mutated = false
             }
         }
     }
@@ -84,6 +108,8 @@ export class ScriptSystem implements IScriptSystem {
             this.#destroy(this.#records[i]!)
         }
         this.#records.length = 0
+        this.#recordsByComponent.clear()
+        this.#mutated = false
     }
 
     #instantiate(record: IScriptRecord): boolean {

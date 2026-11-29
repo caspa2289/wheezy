@@ -104,6 +104,20 @@ export class AudioManager implements IAudioManager {
         this.#initialized = false
     }
 
+    dispose() {
+        this.#removeGestureListeners()
+        this.#unlockCallbacks.clear()
+        this.#clips.clear()
+        if (this.#context) {
+            this.#context.removeEventListener(
+                'statechange',
+                this.#handleStateChange
+            )
+            void this.#context.close()
+            this.#context = undefined
+        }
+    }
+
     #notifyUnlock() {
         for (const callback of [...this.#unlockCallbacks]) {
             try {

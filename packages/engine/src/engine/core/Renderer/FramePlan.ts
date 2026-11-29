@@ -26,8 +26,9 @@ const BASE_PASSES: TPassKind[] = [
 /**
  * The resolved frame: the ordered pass list, every pass descriptor and the
  * group-0 uniform buffers (view + debug params). Rebuilt when a *setting*
- * changes (anti-aliasing mode, GPU-timing support) — never per frame; the
- * only per-frame mutation is the swapchain attachment view. `render()`
+ * changes (anti-aliasing mode, GPU-timing support). Empty shadow/culling
+ * passes are filtered from the pass list and the swapchain attachment is set
+ * per frame. `render()`
  * iterates `passes` with no configuration branches.
  */
 export class FramePlan {
@@ -53,6 +54,7 @@ export class FramePlan {
     #staging: StagingBuffers
     #gpuTimer: GpuTimer
     #fxaaEnabled = true
+    #profiling = true
     // held so the swapchain view can be reassigned without `as any` casts
     #postAttachment!: GPURenderPassColorAttachment
     #fxaaAttachment!: GPURenderPassColorAttachment
@@ -93,19 +95,20 @@ export class FramePlan {
         this.rebuild(antiAliasing)
     }
 
+    #timestampWrites(beginIndex: number) {
+        const querySet = this.#gpuTimer.querySet
+        return this.#profiling && querySet
+            ? {
+                  querySet,
+                  beginningOfPassWriteIndex: beginIndex,
+                  endOfPassWriteIndex: beginIndex + 1,
+              }
+            : undefined
+    }
+
     /** resolves a settings change into the pass list and descriptors */
     rebuild(antiAliasing: TAntiAliasing) {
         this.#fxaaEnabled = antiAliasing === 'fxaa'
-        const querySet = this.#gpuTimer.querySet
-        const timestampWrites = (beginIndex: number) =>
-            querySet
-                ? {
-                      querySet,
-                      beginningOfPassWriteIndex: beginIndex,
-                      endOfPassWriteIndex: beginIndex + 1,
-                  }
-                : undefined
-
         const targets = this.#targets
 
         this.#postAttachment = {
@@ -159,7 +162,7 @@ export class FramePlan {
                 depthClearValue: 1.0,
                 depthStoreOp: 'store',
             },
-            timestampWrites: timestampWrites(0),
+            timestampWrites: this.#timestampWrites(0),
         }
 
         this.shadowPassDescriptor = {
@@ -171,12 +174,12 @@ export class FramePlan {
                 depthLoadOp: 'clear',
                 depthStoreOp: 'store',
             },
-            timestampWrites: timestampWrites(2),
+            timestampWrites: this.#timestampWrites(2),
         }
 
         this.cullingPassDescriptor = {
             label: 'light culling compute pass',
-            timestampWrites: timestampWrites(4),
+            timestampWrites: this.#timestampWrites(4),
         }
 
         // the lighting pass renders into the HDR target and the post pass
@@ -191,7 +194,7 @@ export class FramePlan {
                     storeOp: 'store',
                 },
             ],
-            timestampWrites: timestampWrites(6),
+            timestampWrites: this.#timestampWrites(6),
         }
 
         this.skyboxPassDescriptor = {
@@ -210,19 +213,19 @@ export class FramePlan {
                 depthLoadOp: 'load',
                 depthStoreOp: 'store',
             },
-            timestampWrites: timestampWrites(8),
+            timestampWrites: this.#timestampWrites(8),
         }
 
         this.postPassDescriptor = {
             label: 'post pass descriptor',
             colorAttachments: [this.#postAttachment],
-            timestampWrites: timestampWrites(10),
+            timestampWrites: this.#timestampWrites(10),
         }
 
         this.fxaaPassDescriptor = {
             label: 'fxaa pass descriptor',
             colorAttachments: [this.#fxaaAttachment],
-            timestampWrites: timestampWrites(12),
+            timestampWrites: this.#timestampWrites(12),
         }
 
         // tonemap writes the LDR target when FXAA follows it, otherwise straight
@@ -236,13 +239,55 @@ export class FramePlan {
         if (this.#fxaaEnabled) {
             this.passes.push('fxaa')
         }
-        this.queryCount = this.#fxaaEnabled
-            ? GPU_QUERY_COUNT_FULL
-            : GPU_QUERY_COUNT_NO_FXAA
+        this.queryCount = !this.#profiling
+            ? 0
+            : this.#fxaaEnabled
+              ? GPU_QUERY_COUNT_FULL
+              : GPU_QUERY_COUNT_NO_FXAA
         this.fxaaTimed = this.#fxaaEnabled
     }
 
-    /** the only per-frame descriptor mutation: where the final pass presents */
+    setWorkload(shadow: boolean, culling: boolean) {
+        this.passes.length = 0
+        for (const pass of BASE_PASSES) {
+            if (
+                (pass === 'shadow' && !shadow) ||
+                (pass === 'culling' && !culling)
+            ) {
+                continue
+            }
+            this.passes.push(pass)
+        }
+        if (this.#fxaaEnabled) {
+            this.passes.push('fxaa')
+        }
+    }
+
+    setProfiling(enabled: boolean) {
+        if (this.#profiling === enabled) {
+            return
+        }
+        this.#profiling = enabled
+        const descriptors = [
+            this.geometryPassDescriptor,
+            this.shadowPassDescriptor,
+            this.cullingPassDescriptor,
+            this.lightingPassDescriptor,
+            this.skyboxPassDescriptor,
+            this.postPassDescriptor,
+            this.fxaaPassDescriptor,
+        ]
+        for (let i = 0; i < descriptors.length; i++) {
+            descriptors[i]!.timestampWrites = this.#timestampWrites(i * 2)
+        }
+        this.queryCount = enabled
+            ? this.#fxaaEnabled
+                ? GPU_QUERY_COUNT_FULL
+                : GPU_QUERY_COUNT_NO_FXAA
+            : 0
+    }
+
+    /** assigns the final pass's current swapchain attachment */
     setSwapchainView(view: GPUTextureView) {
         if (this.#fxaaEnabled) {
             this.#fxaaAttachment.view = view

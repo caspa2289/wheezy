@@ -47,6 +47,7 @@ const UP_Y = vec3.fromValues(0, 1, 0)
 const UP_Z = vec3.fromValues(0, 0, 1)
 
 const POINT_FACE_COUNT = 6
+const castsShadow = (light: ILightSourceV2) => light.castShadow
 
 /** one atlas tile to render this frame: pixel rect + caster entry index */
 export interface ShadowTile {
@@ -200,6 +201,26 @@ export class ShadowCasters {
     ): Map<ILightSourceV2, number> {
         const floats = this.#staging.shadowDataFloats
         const ints = this.#staging.shadowDataInts
+        const hasCandidates =
+            scene.directionalLights.some(castsShadow) ||
+            scene.pointLights.some(castsShadow) ||
+            scene.spotLights.some(castsShadow)
+        if (!hasCandidates) {
+            this.frameTileCount = 0
+            this.#candidateCount = 0
+            this.#casterBases.clear()
+            this.#prevShadowedLights.clear()
+            this.#assignedLights.clear()
+            ints[0] = 0
+            this.#device.queue.writeBuffer(
+                this.dataBuffer,
+                0,
+                this.#staging.shadowData,
+                0,
+                SHADOW_DATA_HEADER_SIZE
+            )
+            return this.#casterBases
+        }
         floats.fill(0)
         this.frameTileCount = 0
         this.#casterBases.clear()
@@ -212,6 +233,9 @@ export class ShadowCasters {
         )
 
         for (const light of scene.directionalLights) {
+            if (!light.castShadow) {
+                continue
+            }
             if (vec3.length(light.worldDirection) <= 1e-6) {
                 continue
             }
@@ -233,6 +257,9 @@ export class ShadowCasters {
 
         for (let i = 0; i < scene.spotLights.length; i++) {
             const light = scene.spotLights[i]!
+            if (!light.castShadow) {
+                continue
+            }
             const candidate = this.#nextCandidate(
                 light,
                 vec3.distance(light.worldPosition, cameraPosition),
@@ -250,6 +277,9 @@ export class ShadowCasters {
 
         for (let i = 0; i < scene.pointLights.length; i++) {
             const light = scene.pointLights[i]!
+            if (!light.castShadow) {
+                continue
+            }
             const range = i < MAX_POINT_LIGHTS ? pointRanges[i]! : 0
             const far = Math.min(Math.max(range, 1), SHADOW_LOCAL_FAR)
             const candidate = this.#nextCandidate(
@@ -370,7 +400,9 @@ export class ShadowCasters {
         this.#device.queue.writeBuffer(
             this.dataBuffer,
             0,
-            this.#staging.shadowData
+            this.#staging.shadowData,
+            0,
+            SHADOW_DATA_HEADER_SIZE + casterCount * SHADOW_CASTER_STRIDE
         )
         return this.#casterBases
     }

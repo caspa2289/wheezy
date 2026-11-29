@@ -12,7 +12,7 @@ export interface ArcBallControllerProps {
 }
 
 export class ArcBallController {
-    rotationSpeed = 0.3
+    rotationSpeed = 3
     zoomSpeed = 0.1
     frictionCoefficient = 0.999
     #angularVelocity = 0

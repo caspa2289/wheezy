@@ -40,6 +40,8 @@ export class Environment {
     #uniformBindGroup!: GPUBindGroup
     /** the bitmaps currently uploaded — identical references skip the re-upload + re-prefilter */
     #lastBitmaps?: TSkyboxBitmaps
+    #defaultBitmaps?: TSkyboxBitmaps
+    #brdfReady = false
 
     #iblEnvBG!: GPUBindGroup
     #iblIrradianceOutBG: GPUBindGroup
@@ -132,15 +134,18 @@ export class Environment {
     }
 
     async setDefaultSkyBoxTexture() {
-        const images = new Array(6).fill(
-            new ImageData(new Uint8ClampedArray([75, 76, 76, 255]), 1, 1)
+        if (this.#defaultBitmaps) {
+            this.setSkyBoxTexture(this.#defaultBitmaps)
+            return
+        }
+        const image = new ImageData(
+            new Uint8ClampedArray([75, 76, 76, 255]),
+            1,
+            1
         )
-        const promises = images.map(async (image) => {
-            return createImageBitmap(image)
-        })
-        const imageBitmaps = (await Promise.all(promises)) as TSkyboxBitmaps
-
-        this.setSkyBoxTexture(imageBitmaps)
+        const bitmap = await createImageBitmap(image)
+        this.#defaultBitmaps = [bitmap, bitmap, bitmap, bitmap, bitmap, bitmap]
+        this.setSkyBoxTexture(this.#defaultBitmaps)
     }
 
     setSkyBoxTexture(bitmaps: TSkyboxBitmaps) {
@@ -277,9 +282,16 @@ export class Environment {
             )
         }
 
-        pass.setPipeline(pipelines.iblBrdfLut)
-        pass.setBindGroup(1, this.#iblLutOutBG)
-        pass.dispatchWorkgroups(IBL_BRDF_LUT_SIZE / 8, IBL_BRDF_LUT_SIZE / 8, 1)
+        if (!this.#brdfReady) {
+            pass.setPipeline(pipelines.iblBrdfLut)
+            pass.setBindGroup(1, this.#iblLutOutBG)
+            pass.dispatchWorkgroups(
+                IBL_BRDF_LUT_SIZE / 8,
+                IBL_BRDF_LUT_SIZE / 8,
+                1
+            )
+            this.#brdfReady = true
+        }
 
         pass.end()
         device.queue.submit([encoder.finish()])

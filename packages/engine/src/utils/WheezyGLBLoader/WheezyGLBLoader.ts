@@ -32,9 +32,7 @@ import { mat4, vec2, vec3, type Vec3, type Vec4 } from 'wgpu-matrix'
 
 type IndexMap = Map<number, string>
 
-const generateId = () => {
-    return String(Math.random())
-}
+const generateId = () => crypto.randomUUID()
 
 export class WheezyGLBLoader {
     static #loadImages(
@@ -234,8 +232,6 @@ export class WheezyGLBLoader {
 
     public static async loadFromUrl(url: string): Promise<IModelPreloadData> {
         const modelData = await load(url, GLBLoader)
-
-        console.log(modelData)
 
         const { bufferIndexMap, bufferMap } = this.#loadBuffers(modelData)
 

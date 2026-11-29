@@ -346,8 +346,7 @@ export class Demo1 extends Scene implements IScene {
         this.#controller.update(dt)
 
         // this.#helmet.transform.rotateDegreesEuler({ z: 0.5 })
-        // dt is frameDelta / 100, not seconds — the engine-wide contract
-        this.#orbitAngle += dt * 0.05
+        this.#orbitAngle += dt * 0.5
 
         this.#coloredSpots.forEach((spot, index) => {
             const angle = this.#orbitAngle + index * Math.PI

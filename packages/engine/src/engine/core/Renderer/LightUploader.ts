@@ -392,7 +392,6 @@ export class LightUploader {
     updateCullLights(scene: IScene) {
         const floats = this.#staging.cullLightsFloats
         const ints = this.#staging.cullLightsInts
-        floats.fill(0)
         this.#cullCount = 0
 
         const pointCount = Math.min(scene.pointLights.length, MAX_POINT_LIGHTS)
@@ -425,7 +424,9 @@ export class LightUploader {
         this.#device.queue.writeBuffer(
             this.#cullLightsBuffer,
             0,
-            this.#staging.cullLights
+            this.#staging.cullLights,
+            0,
+            CULL_LIGHTS_HEADER_SIZE + this.#cullCount * CULL_LIGHT_STRIDE
         )
     }
 

@@ -6,18 +6,17 @@ import {
 } from '../../types'
 import { Renderer } from '../Renderer'
 import { Profiler } from '../Profiler'
-import { setSceneGlobal } from '../globals'
+import { clearEngineGlobals, setSceneGlobal } from '../globals'
 import { AudioManager } from '../audio'
 
 export class Engine implements IEngine {
     readonly audio: IAudioManager = new AudioManager()
     #renderer!: IRenderer
-
-    #prevFrameTime: number = 0
-
-    #frameScheduled = false
-
+    #resizeObserver?: ResizeObserver
+    #prevFrameTime = 0
+    #frameHandle?: number
     #scene?: IScene
+    #disposed = false
 
     public async initRenderer(canvas: HTMLCanvasElement) {
         this.#renderer = new Renderer({ canvas })
@@ -27,6 +26,18 @@ export class Engine implements IEngine {
 
     public initAudio() {
         this.audio.init()
+    }
+
+    public observeCanvas(canvas: HTMLCanvasElement) {
+        this.#resizeObserver?.disconnect()
+        this.#resizeObserver = new ResizeObserver(() => {
+            const dpr = window.devicePixelRatio || 1
+            this.renderer.resize(
+                Math.max(1, Math.round(canvas.clientWidth * dpr)),
+                Math.max(1, Math.round(canvas.clientHeight * dpr))
+            )
+        })
+        this.#resizeObserver.observe(canvas)
     }
 
     get renderer() {
@@ -41,41 +52,86 @@ export class Engine implements IEngine {
         if (this.#scene === scene) {
             return
         }
+        if (this.#disposed && scene) {
+            throw new Error('Cannot activate a scene on a disposed engine')
+        }
         this.#scene?.audio.deactivate()
         this.#scene = scene
-        scene?.audio.activate()
+        if (scene) {
+            scene.camera.resize(
+                this.renderer.context.canvas.width,
+                this.renderer.context.canvas.height
+            )
+            scene.audio.activate()
+        }
         setSceneGlobal(scene)
     }
 
-    public render(time: number = 0) {
-        if (!this.scene) return
+    public step(dtSeconds = 0) {
+        const scene = this.#scene
+        if (this.#disposed || !scene) {
+            return
+        }
+        scene.objectManager.beginFrame()
+        const frameStart = performance.now()
+        scene.onRender(dtSeconds)
+        const afterSceneUpdate = performance.now()
+        Profiler.sample('sceneUpdate', afterSceneUpdate - frameStart)
 
-        // scheduled before the frame body, and at most one callback outstanding:
-        // an exception in a scene's onRender or in the renderer must not kill the
-        // loop (a dead chain looks like a frozen tab with one console error), and
-        // an external render() call must not start a second chain
-        if (!this.#frameScheduled) {
-            this.#frameScheduled = true
-            requestAnimationFrame((t: number) => {
-                this.#frameScheduled = false
-                this.render(t)
+        scene.scripts.update(dtSeconds)
+        scene.animations.update(dtSeconds)
+        const afterAnimation = performance.now()
+        Profiler.sample('animation', afterAnimation - afterSceneUpdate)
+
+        scene.physics.update(dtSeconds)
+        const afterPhysics = performance.now()
+        Profiler.sample('physics', afterPhysics - afterAnimation)
+
+        scene.audio.update()
+        Profiler.sample('audio', performance.now() - afterPhysics)
+        this.#renderer.render(scene)
+    }
+
+    public render(time = 0) {
+        if (this.#disposed || !this.scene) {
+            return
+        }
+        if (this.#frameHandle === undefined) {
+            this.#frameHandle = requestAnimationFrame((timestamp) => {
+                this.#frameHandle = undefined
+                this.render(timestamp)
             })
         }
 
         const frameDelta = time - this.#prevFrameTime
-        // the first rAF frame's delta spans everything since page load
-        // (prevFrameTime is still 0), which would hand every time system a
-        // dt of seconds — treat it like the initial render(0) frame instead.
-        // Negative deltas happen when render() is called manually with the
-        // default time=0 mid-session (scene switches) — clamping to 0 keeps
-        // accumulators (physics substeps, playheads) from winding backwards
-        const dt = this.#prevFrameTime && frameDelta > 0 ? frameDelta / 100 : 0
+        const dtSeconds =
+            this.#prevFrameTime && frameDelta > 0 ? frameDelta / 1000 : 0
         if (this.#prevFrameTime && frameDelta > 0) {
             Profiler.sample('frame', frameDelta)
             Profiler.sample('fps', 1000 / frameDelta)
         }
         this.#prevFrameTime = time
+        this.step(dtSeconds)
+    }
 
-        this.#renderer.render(dt, this.scene)
+    public dispose() {
+        if (this.#disposed) {
+            return
+        }
+        this.#disposed = true
+        if (this.#frameHandle !== undefined) {
+            cancelAnimationFrame(this.#frameHandle)
+            this.#frameHandle = undefined
+        }
+        const scene = this.#scene
+        this.scene = undefined
+        scene?.dispose()
+        this.#resizeObserver?.disconnect()
+        this.#resizeObserver = undefined
+        this.audio.dispose()
+        this.#renderer.dispose()
+        Profiler.despawn()
+        clearEngineGlobals(this)
+        Reflect.deleteProperty(window, 'WheezyEngine')
     }
 }

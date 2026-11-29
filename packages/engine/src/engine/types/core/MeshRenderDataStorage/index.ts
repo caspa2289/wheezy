@@ -1,4 +1,5 @@
-import type { IMesh } from '../Mesh'
+import { type Vec3 } from 'wgpu-matrix'
+import { type IMaterial } from '../Mesh'
 
 export interface IMeshRenderDataStorage {
     data: Map<string, IMeshRenderData>
@@ -10,7 +11,9 @@ export interface IMeshRenderDataStorage {
 }
 
 export interface IMeshRenderData {
-    mesh: IMesh
+    material: IMaterial
+    /** compatible draw calls share a geometry/material instancing key */
+    batchKey: string
     positionsBuffer: GPUBuffer
     indicesBuffer: GPUBuffer
     textureCoordinatesBuffer: GPUBuffer
@@ -48,6 +51,9 @@ export interface IMeshRenderData {
      * select it through the dynamic-offset node index uniform (group 1)
      */
     nodeIndex: number
+    /** conservative world bounds; NaN radius disables culling for unbounded/deformed meshes */
+    worldCenter: Vec3
+    worldRadius: number
     /** stable ids used to sort the draw lists for hoisted state changes */
     materialSortId: number
     shadowPipelineSortId: number
