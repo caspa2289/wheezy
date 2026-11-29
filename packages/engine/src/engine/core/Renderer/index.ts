@@ -1,2 +1,5 @@
 export * from './Renderer'
+export * from './RenderPipeline'
+export * from './PipelinePresets'
+export * from './FullscreenEffectStage'
 export { alignTo } from './MeshGpuData'

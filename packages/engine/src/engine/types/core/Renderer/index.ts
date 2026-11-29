@@ -1,4 +1,5 @@
 import { type Vec3 } from 'wgpu-matrix'
+import { type RenderPipeline } from '../../../core/Renderer/RenderPipeline'
 import { type IMesh, type ISkin } from '../Mesh'
 import { type IScene } from '../Scene'
 import type { ISceneEnvironment } from '../Scene'
@@ -16,6 +17,7 @@ export enum RENDER_OUTPUT_SOURCES {
 }
 
 export type TRenderOutputSource = number
+export type GeometryPipelineVariant = 'deferred' | 'unlit'
 
 /** post-chain anti-aliasing mode; 'none' skips the FXAA pass entirely */
 export type TAntiAliasing = 'none' | 'fxaa'
@@ -43,9 +45,15 @@ export interface IRenderer {
     lightsBindGroupLayout: GPUBindGroupLayout
 
     outputSource: TRenderOutputSource
+    pipeline: RenderPipeline
 
     init: () => Promise<void>
+    setPipeline: (
+        pipeline: RenderPipeline,
+        options?: { disposePrevious?: boolean }
+    ) => void
     render: (scene: IScene) => void
+    setGeometryVariant: (variant: GeometryPipelineVariant) => void
     dispose: () => void
     buildRenderPipeline: (mesh: IMesh, scene: IScene) => void
     /**
@@ -80,4 +88,5 @@ export interface IRenderer {
 
 export interface IRendererProps {
     canvas: HTMLCanvasElement
+    pipeline?: RenderPipeline
 }

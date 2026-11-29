@@ -1,5 +1,6 @@
 import { vec3 } from 'wgpu-matrix'
 import {
+    type GeometryPipelineVariant,
     type GLTFAccessor,
     type IMaterial,
     type IMesh,
@@ -27,6 +28,11 @@ interface SharedMaterial {
     references: number
 }
 
+interface GeometryState {
+    options: AnimPipelineOptions
+    baseBatchKey: string
+}
+
 /**
  * Per-mesh GPU data: uploads the glTF accessor buffers once (at pipeline
  * build) and encodes the per-draw state (vertex/index buffers, draw call).
@@ -45,6 +51,9 @@ export class MeshGpuData {
     #objectIds = new WeakMap<object, number>()
     #nextObjectId = 1
     #nextMaterialSortId = 1
+    #geometryVariant: GeometryPipelineVariant = 'deferred'
+    #sceneVariants = new WeakMap<IScene, GeometryPipelineVariant>()
+    #geometryStates = new WeakMap<IMeshRenderData, GeometryState>()
 
     constructor(
         device: GPUDevice,
@@ -290,8 +299,10 @@ export class MeshGpuData {
             animOptions
         )
 
-        const geometryPipeline =
-            this.#pipelines.getGeometryPipeline(animOptions)
+        const geometryPipeline = this.#pipelines.getGeometryPipeline(
+            animOptions,
+            this.#geometryVariant
+        )
         const meshDataEntry: IMeshRenderData = {
             material: mesh.material,
             batchKey: '',
@@ -322,7 +333,7 @@ export class MeshGpuData {
             shadowPipelineSortId: shadowPipeline.sortId,
         }
 
-        meshDataEntry.batchKey =
+        const baseBatchKey =
             skinning || morphCount > 0
                 ? `unique:${mesh.id}`
                 : [
@@ -334,8 +345,32 @@ export class MeshGpuData {
                       this.#objectId(meshDataEntry.tangentsBuffer),
                       this.#objectId(meshDataEntry.indicesBuffer),
                   ].join(':')
+        this.#geometryStates.set(meshDataEntry, {
+            options: animOptions,
+            baseBatchKey,
+        })
+        meshDataEntry.batchKey = `${baseBatchKey}:${this.#geometryVariant}`
         scene.meshRenderDataStorage.data.set(mesh.id, meshDataEntry)
         mesh.isPipelineBuilt = true
+    }
+
+    setGeometryVariant(scene: IScene, variant: GeometryPipelineVariant) {
+        this.#geometryVariant = variant
+        if (this.#sceneVariants.get(scene) === variant) {
+            return
+        }
+        this.#sceneVariants.set(scene, variant)
+        for (const entry of scene.meshRenderDataStorage.data.values()) {
+            const state = this.#geometryStates.get(entry)
+            if (!state) {
+                continue
+            }
+            entry.geometryPipeline = this.#pipelines.getGeometryPipeline(
+                state.options,
+                variant
+            )
+            entry.batchKey = `${state.baseBatchKey}:${variant}`
+        }
     }
 
     /**

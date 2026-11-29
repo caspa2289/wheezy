@@ -4,6 +4,8 @@ import { icon, type EditorIcon } from './icons'
 import { positionMenu } from './menu'
 import { PanelLayoutController, type PanelName } from './panels'
 
+export type TRenderPipelineMode = 'deferred' | 'albedo'
+
 export interface EditorUi {
     setMode: (mode: TEditorMode) => void
     setStatus: (text: string) => void
@@ -17,6 +19,7 @@ export interface EditorUi {
     ) => void
     setTool: (tool: TTransformTool) => void
     setGizmoSpace: (space: TGizmoSpace) => void
+    setPipelineMode: (mode: TRenderPipelineMode) => void
 }
 
 export interface EditorUiHandlers {
@@ -36,6 +39,7 @@ export interface EditorUiHandlers {
     onToggleCameraGizmos: () => void
     onToggleAudioGizmos: () => void
     onToggleGizmoSpace: () => void
+    onTogglePipeline: () => void
     onStatus: (message: string) => void
 }
 
@@ -294,9 +298,16 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
     const spaceButton = iconButton('axes', 'Axes: world', () =>
         handlers.onToggleGizmoSpace()
     )
+    const pipelineButton = iconButton(
+        'view',
+        'Pipeline: albedo',
+        handlers.onTogglePipeline
+    )
+    pipelineButton.dataset['pipelineToggle'] = 'true'
     tools.append(
         el('div', undefined, 'ed-sep'),
         spaceButton,
+        pipelineButton,
         el('div', undefined, 'ed-sep')
     )
 
@@ -366,6 +377,14 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
             spaceButton.title = `Axes: ${gizmoSpace}`
             spaceButton.setAttribute('aria-label', spaceButton.title)
             spaceButton.dataset['active'] = String(space === 'local')
+        },
+        setPipelineMode(mode) {
+            const albedo = mode === 'albedo'
+            pipelineButton.title = albedo
+                ? 'Pipeline: albedo — click for full lighting'
+                : 'Pipeline: full lighting — click for albedo'
+            pipelineButton.setAttribute('aria-label', pipelineButton.title)
+            pipelineButton.dataset['active'] = String(albedo)
         },
     }
 }

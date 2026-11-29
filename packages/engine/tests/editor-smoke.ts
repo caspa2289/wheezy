@@ -128,6 +128,38 @@ try {
     if (!initial.loaded || initial.nodes !== 5)
         throw new Error(`Default scene failed: ${loaded.result.value}`)
 
+    const pipeline = await evaluate(`(() => {
+        const renderer = WheezyEngine.renderer
+        const initialVariant = renderer.pipeline.geometryVariant
+        const toggle = document.querySelector('[data-pipeline-toggle]')
+        toggle.click()
+        const full = renderer.pipeline.compile().stages.map(stage => stage.id)
+        renderer.antiAliasing = 'none'
+        const withoutFxaa = renderer.pipeline.compile().stages.map(stage => stage.id)
+        renderer.antiAliasing = 'fxaa'
+        toggle.click()
+        return {
+            initialVariant,
+            full,
+            withoutFxaa,
+            restoredVariant: renderer.pipeline.geometryVariant,
+            label: toggle.getAttribute('aria-label'),
+        }
+    })()`)
+    if (
+        pipeline.exceptionDetails ||
+        pipeline.result.value.initialVariant !== 'unlit' ||
+        pipeline.result.value.full.join(',') !==
+            'geometry,shadow,culling,lighting,skybox,tonemap,fxaa' ||
+        pipeline.result.value.withoutFxaa.includes('fxaa') ||
+        pipeline.result.value.restoredVariant !== 'unlit' ||
+        !pipeline.result.value.label.includes('albedo')
+    ) {
+        throw new Error(
+            `Editor pipeline toggle failed: ${JSON.stringify(pipeline)}`
+        )
+    }
+
     const duplicate = await evaluate(`(async () => {
         const editor = globalThis.__wheezyEditor
         const id = crypto.randomUUID()
@@ -151,11 +183,31 @@ try {
         throw new Error(skybox.exceptionDetails.exception?.description)
     const modes = await evaluate(`(async () => {
         await __wheezyEditor.setMode('play')
+        const playPipeline = WheezyEngine.renderer.pipeline.geometryVariant
+        WheezyEngine.renderer.pipeline.setEnabled('skybox', false)
         const play = __wheezyEditor.mode() === 'play' && !!__wheezyEditor.runtime()
         await __wheezyEditor.setMode('edit')
-        return play && __wheezyEditor.mode() === 'edit' && !__wheezyEditor.runtime()
+        const editPipeline = WheezyEngine.renderer.pipeline.geometryVariant
+        await __wheezyEditor.setMode('play')
+        const runtimeSettingRetained =
+            !WheezyEngine.renderer.pipeline.isEnabled('skybox')
+        await __wheezyEditor.setMode('edit')
+        return {
+            play,
+            playPipeline,
+            editPipeline,
+            runtimeSettingRetained,
+            edit: __wheezyEditor.mode() === 'edit' && !__wheezyEditor.runtime(),
+        }
     })()`)
-    if (!modes.result.value) throw new Error('Play/edit transition failed')
+    if (
+        !modes.result.value?.play ||
+        !modes.result.value?.edit ||
+        modes.result.value.playPipeline !== 'deferred' ||
+        modes.result.value.editPipeline !== 'unlit' ||
+        !modes.result.value.runtimeSettingRetained
+    )
+        throw new Error(`Play/edit transition failed: ${JSON.stringify(modes)}`)
     await Bun.sleep(500)
     const shot = await send('Page.captureScreenshot', { format: 'png' })
     await writeFile(
@@ -167,6 +219,7 @@ try {
         JSON.stringify(
             {
                 initial,
+                pipeline: pipeline.result.value,
                 duplicateModels: duplicate.result.value,
                 skyboxChanges: true,
                 playEdit: true,

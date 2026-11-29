@@ -1,13 +1,14 @@
 import { type BindGroupLayouts } from './BindGroupLayouts'
 import { type RenderTargets } from './RenderTargets'
 import { HDR_TARGET_FORMAT } from './constants'
-import { type GLTFAccessor } from '../../types'
+import { type GeometryPipelineVariant, type GLTFAccessor } from '../../types'
 import shaderCode from '../../shaders/testShader.wgsl'
 import lightingShaderCode from '../../shaders/lighting.wgsl'
 import lightCullingShaderCode from '../../shaders/lightCulling.wgsl'
 import shadowShaderCode from '../../shaders/vertexShadow.wgsl'
 import skyboxShaderCode from '../../shaders/skybox.wgsl'
 import postShaderCode from '../../shaders/post.wgsl'
+import presentShaderCode from '../../shaders/present.wgsl'
 import fxaaShaderCode from '../../shaders/fxaa.wgsl'
 import iblShaderCode from '../../shaders/ibl.wgsl'
 import {
@@ -95,6 +96,8 @@ const animVariantKey = (options?: AnimPipelineOptions) => {
 export class Pipelines {
     readonly lighting: GPURenderPipeline
     readonly post: GPURenderPipeline
+    readonly present: GPURenderPipeline
+    readonly presentLuma: GPURenderPipeline
     readonly fxaa: GPURenderPipeline
     readonly skybox: GPURenderPipeline
     readonly cullReset: GPUComputePipeline
@@ -189,6 +192,30 @@ export class Pipelines {
                 topology: 'triangle-list',
             },
         })
+
+        const presentShaderModule = device.createShaderModule({
+            label: 'present shader',
+            code: presentShaderCode,
+        })
+        const createPresentPipeline = (luma: boolean) =>
+            device.createRenderPipeline({
+                label: luma ? 'present luma pipeline' : 'present pipeline',
+                layout: layouts.postPipelineLayout,
+                vertex: {
+                    module: presentShaderModule,
+                    entryPoint: 'vertex_main',
+                    buffers: [],
+                },
+                fragment: {
+                    module: presentShaderModule,
+                    entryPoint: 'fragment_main',
+                    targets: [{ format: targets.swapChainFormat }],
+                    constants: { LUMA_ALPHA: luma ? 1 : 0 },
+                },
+                primitive: { topology: 'triangle-list' },
+            })
+        this.present = createPresentPipeline(false)
+        this.presentLuma = createPresentPipeline(true)
 
         this.fxaa = device.createRenderPipeline({
             label: 'fxaa render pipeline',
@@ -295,8 +322,11 @@ export class Pipelines {
      * the attributes are statically used in every variant), and the
      * SKINNING/MORPH_COUNT override constants baked in.
      */
-    getGeometryPipeline(options?: AnimPipelineOptions): GPURenderPipeline {
-        const key = animVariantKey(options)
+    getGeometryPipeline(
+        options?: AnimPipelineOptions,
+        variant: GeometryPipelineVariant = 'deferred'
+    ): GPURenderPipeline {
+        const key = `${variant}:${animVariantKey(options)}`
         const cached = this.#geometryPipelineCache.get(key)
         if (cached) {
             return cached
@@ -335,7 +365,7 @@ export class Pipelines {
 
         const targets = this.#targets
         const pipeline = this.#device.createRenderPipeline({
-            label: 'geometry render pipeline',
+            label: `${variant} geometry render pipeline`,
             layout: this.#layouts.geometryPipelineLayout,
             vertex: {
                 module: this.#geometryShaderModule,
@@ -348,14 +378,17 @@ export class Pipelines {
             },
             fragment: {
                 module: this.#geometryShaderModule,
-                entryPoint: 'fragment_main',
-                // order must match the geometry pass descriptor attachments
-                targets: [
-                    { format: targets.swapChainFormat }, // albedo
-                    { format: 'rgba16float' }, // normal
-                    { format: targets.swapChainFormat }, // metallicRoughness (+ occlusion in .r)
-                    { format: 'rgba16float' }, // HDR emission
-                ],
+                entryPoint:
+                    variant === 'unlit' ? 'fragment_unlit' : 'fragment_main',
+                targets:
+                    variant === 'unlit'
+                        ? [{ format: targets.swapChainFormat }]
+                        : [
+                              { format: targets.swapChainFormat },
+                              { format: 'rgba16float' },
+                              { format: targets.swapChainFormat },
+                              { format: 'rgba16float' },
+                          ],
             },
             primitive: {
                 topology: 'triangle-list',

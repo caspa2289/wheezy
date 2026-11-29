@@ -251,3 +251,9 @@ fn fragment_main(in: VertexOutput) -> GBufferOutput {
 
     return out;
 };
+
+@fragment
+fn fragment_unlit(in: VertexOutput) -> @location(0) float4 {
+    return textureSample(base_color_texture, base_color_sampler, in.texcoords)
+        * material_params.base_color_factor;
+};

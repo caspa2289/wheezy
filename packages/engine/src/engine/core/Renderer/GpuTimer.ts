@@ -1,68 +1,57 @@
-import { Profiler, type ProfilerMetric } from '../Profiler'
-import { type TPassKind } from './FramePlan'
+import { Profiler } from '../Profiler'
+import { type RenderStage } from './RenderPipeline'
 
-// 7 passes (geometry, shadow, culling compute, lighting, skybox, tonemap,
-// fxaa) × begin/end; the fxaa pass is skipped when anti-aliasing is off, so
-// only the first 12 timestamps are written then
-export const GPU_QUERY_COUNT_FULL = 14
-export const GPU_QUERY_COUNT_NO_FXAA = 12
-
-const PASS_METRICS: Record<TPassKind, [number, ProfilerMetric]> = {
-    geometry: [0, 'gpu geometry'],
-    shadow: [2, 'gpu shadow'],
-    culling: [4, 'gpu culling'],
-    lighting: [6, 'gpu lighting'],
-    skybox: [8, 'gpu skybox'],
-    post: [10, 'gpu tonemap'],
-    fxaa: [12, 'gpu fxaa'],
-}
-
-/**
- * GPU pass timing via timestamp queries: the query set, the resolve/readback
- * buffers and the one-frame-in-flight guard. FramePlan wires `timestampWrites`
- * into the pass descriptors from `querySet`.
- */
+/** Dynamic per-stage GPU timing with reusable resolve/readback storage. */
 export class GpuTimer {
     readonly supported: boolean
     querySet?: GPUQuerySet
 
+    #device: GPUDevice
+    #queryCapacity = 0
     #resolveBuffer?: GPUBuffer
     #readbackBuffer?: GPUBuffer
     #readbackPending = false
 
     constructor(device: GPUDevice, supported: boolean) {
+        this.#device = device
         this.supported = supported
-        if (!supported) {
-            return
-        }
+    }
 
-        this.querySet = device.createQuerySet({
+    ensureCapacity(stageCount: number): boolean {
+        if (!this.supported || stageCount <= this.#queryCapacity) {
+            return true
+        }
+        if (this.#readbackPending) {
+            return false
+        }
+        const capacity = Math.max(8, 2 ** Math.ceil(Math.log2(stageCount)))
+        this.querySet?.destroy()
+        this.#resolveBuffer?.destroy()
+        this.#readbackBuffer?.destroy()
+        this.#queryCapacity = capacity
+        const queryCount = capacity * 2
+        this.querySet = this.#device.createQuerySet({
             label: 'profiler timestamp query set',
             type: 'timestamp',
-            count: GPU_QUERY_COUNT_FULL,
+            count: queryCount,
         })
-
-        this.#resolveBuffer = device.createBuffer({
+        this.#resolveBuffer = this.#device.createBuffer({
             label: 'profiler timestamp resolve buffer',
-            size: GPU_QUERY_COUNT_FULL * 8,
+            size: queryCount * 8,
             usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
         })
-
-        this.#readbackBuffer = device.createBuffer({
+        this.#readbackBuffer = this.#device.createBuffer({
             label: 'profiler timestamp readback buffer',
-            size: GPU_QUERY_COUNT_FULL * 8,
+            size: queryCount * 8,
             usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         })
+        return true
     }
 
     get canResolveThisFrame() {
         return this.supported && !this.#readbackPending
     }
 
-    /**
-     * Resolves the timestamps this frame produced; `queryCount` comes from the
-     * frame plan (12 without the fxaa pass, 14 with it).
-     */
     resolve(encoder: GPUCommandEncoder, queryCount: number) {
         encoder.resolveQuerySet(
             this.querySet!,
@@ -81,23 +70,21 @@ export class GpuTimer {
         this.#readbackPending = true
     }
 
-    readTimestamps(passes: readonly TPassKind[]) {
+    readTimestamps(stages: readonly RenderStage[]) {
         const readbackBuffer = this.#readbackBuffer!
-
         readbackBuffer
             .mapAsync(GPUMapMode.READ)
             .then(() => {
                 const timestamps = new BigUint64Array(
                     readbackBuffer.getMappedRange()
                 )
-                for (const pass of passes) {
-                    const [index, metric] = PASS_METRICS[pass]
+                for (let i = 0; i < stages.length; i++) {
+                    const index = i * 2
                     const duration =
                         Number(timestamps[index + 1]! - timestamps[index]!) /
                         1e6
-                    Profiler.sample(metric, duration)
+                    Profiler.sample(`gpu ${stages[i]!.id}`, duration)
                 }
-
                 readbackBuffer.unmap()
                 this.#readbackPending = false
             })

@@ -1,5 +1,6 @@
 import { type Mat4, mat4, vec3 } from 'wgpu-matrix'
 import {
+    type GeometryPipelineVariant,
     type IMesh,
     type IRenderer,
     type IRendererProps,
@@ -14,7 +15,8 @@ import {
 import { Profiler } from '../Profiler'
 import { BindGroupLayouts } from './BindGroupLayouts'
 import { Environment } from './Environment'
-import { FramePlan, type TPassKind } from './FramePlan'
+import { FramePlan } from './FramePlan'
+import { type RenderFrameContext, type RenderPipeline } from './RenderPipeline'
 import { GpuTimer } from './GpuTimer'
 import { LightUploader } from './LightUploader'
 import { MeshGpuData } from './MeshGpuData'
@@ -27,6 +29,7 @@ import { SkinningUploader } from './SkinningUploader'
 import { StagingBuffers } from './StagingBuffers'
 import {
     ANIM_DRAW_SLOT_SIZE,
+    HDR_TARGET_FORMAT,
     NODE_INDEX_SLOT_SIZE,
     SHADOW_INDEX_SLOT_SIZE,
     VIEW_PARAMS_EXPOSURE_SLOT,
@@ -51,6 +54,7 @@ const scratchShadowViewProjection = mat4.create()
  */
 export class Renderer implements IRenderer {
     #context: RendererContext
+    #initialPipeline?: RenderPipeline
     #staging!: StagingBuffers
     #layouts!: BindGroupLayouts
     #targets!: RenderTargets
@@ -69,10 +73,20 @@ export class Renderer implements IRenderer {
     // group (maxBindGroups defaults to 4 and all four are in use)
     #lightingShadowBindGroup!: GPUBindGroup
 
-    #passHandlers!: Record<TPassKind, (encoder: GPUCommandEncoder) => void>
+    #passHandlers!: Record<string, (encoder: GPUCommandEncoder) => void>
     #frameScene!: IScene
     // reusable dynamic bind-group offsets (one dynamic binding per call)
     #dynamicOffsets = new Uint32Array(1)
+    #frameResources = new Map<string, GPUTextureView>()
+    #postInputCache = new Map<GPUTextureView, GPUBindGroup>()
+    #fxaaInputCache = new Map<GPUTextureView, GPUBindGroup>()
+    #renderFrameContext: RenderFrameContext = {
+        encodePass: (id, encoder) => this.#passHandlers[id]?.(encoder),
+        getResourceView: (id) => this.#frameResources.get(id),
+        setResourceView: (id, view) => this.#frameResources.set(id, view),
+        getResourceFormat: (id) =>
+            id === 'scene.hdr' ? HDR_TARGET_FORMAT : this.swapChainFormat,
+    }
 
     // environment tint and strength for the image-based lighting term — white
     // at full strength means "the skybox lights the scene as authored"
@@ -83,9 +97,13 @@ export class Renderer implements IRenderer {
 
     #antiAliasing: TAntiAliasing = 'fxaa'
     #outputSource: TRenderOutputSource = RENDER_OUTPUT_SOURCES.DEFAULT
+    #geometryVariant: GeometryPipelineVariant = 'deferred'
+    #environmentReady = false
+    #pendingSkybox?: TSkyboxBitmaps | null
 
-    constructor({ canvas }: IRendererProps) {
+    constructor({ canvas, pipeline }: IRendererProps) {
         this.#context = new RendererContext(canvas)
+        this.#initialPipeline = pipeline
     }
 
     public async init() {
@@ -132,41 +150,54 @@ export class Renderer implements IRenderer {
             this.#staging,
             this.#skinning
         )
-        this.#framePlan = new FramePlan(
-            device,
-            this.#targets,
-            this.#layouts,
-            this.#staging,
-            this.#gpuTimer,
-            this.#antiAliasing
-        )
-
-        // the init ordering constraints are constructor dependencies now:
-        // the IBL views exist before this group is built, and so do the
-        // cluster buffers and the shadow-data buffer
-        this.#lightingShadowBindGroup = this.#createLightingShadowBindGroup()
-
         this.#passHandlers = {
             geometry: this.#encodeGeometryPass,
             shadow: this.#encodeShadowPass,
             culling: this.#encodeCullingPass,
             lighting: this.#encodeLightingPass,
             skybox: this.#encodeSkyboxPass,
-            post: this.#encodePostPass,
+            tonemap: this.#encodePostPass,
+            present: this.#encodePresentPass,
             fxaa: this.#encodeFxaaPass,
+        }
+        this.#framePlan = new FramePlan(
+            device,
+            this.#targets,
+            this.#layouts,
+            this.#staging,
+            this.#gpuTimer,
+            this.#antiAliasing,
+            this.#passHandlers,
+            this.#initialPipeline
+        )
+        this.#geometryVariant = this.#framePlan.pipeline.geometryVariant
+
+        // the init ordering constraints are constructor dependencies now:
+        // the IBL views exist before this group is built, and so do the
+        // cluster buffers and the shadow-data buffer
+        if (this.#framePlan.pipeline.has('lighting')) {
+            this.#lightingShadowBindGroup =
+                this.#createLightingShadowBindGroup()
         }
 
         this.#framePlan.setOutputSource(this.#outputSource)
 
-        await this.#environment.setDefaultSkyBoxTexture()
+        if (
+            this.#framePlan.pipeline.has('lighting') ||
+            this.#framePlan.pipeline.has('skybox')
+        ) {
+            await this.setDefaultSkyBoxTexture()
+        }
     }
 
     public dispose() {
+        this.#framePlan.pipeline.dispose()
         this.#context.device.destroy()
     }
 
     public async setDefaultSkyBoxTexture() {
         await this.#environment.setDefaultSkyBoxTexture()
+        this.#environmentReady = true
     }
 
     public applySceneEnvironment(environment?: ISceneEnvironment) {
@@ -176,6 +207,14 @@ export class Renderer implements IRenderer {
         this.ambientLightIntensity = environment?.ambientIntensity ?? 1
         this.exposure = environment?.exposure ?? 1
         this.antiAliasing = environment?.antiAliasing ?? 'fxaa'
+        if (
+            !this.#framePlan.pipeline.has('lighting') &&
+            !this.#framePlan.pipeline.has('skybox')
+        ) {
+            this.#pendingSkybox = environment?.skyboxBitmaps ?? null
+            return
+        }
+        this.#pendingSkybox = undefined
         if (environment?.skyboxBitmaps) {
             this.setSkyBoxTexture(environment.skyboxBitmaps)
         } else {
@@ -185,6 +224,7 @@ export class Renderer implements IRenderer {
 
     public setSkyBoxTexture(bitmaps: TSkyboxBitmaps) {
         this.#environment.setSkyBoxTexture(bitmaps)
+        this.#environmentReady = true
     }
 
     public buildRenderPipeline(mesh: IMesh, scene: IScene) {
@@ -247,8 +287,13 @@ export class Renderer implements IRenderer {
         canvas.height = height
 
         this.#targets.recreateViewportTargets()
+        this.#postInputCache.clear()
+        this.#fxaaInputCache.clear()
         this.#lightUploader.resize(width, height)
-        this.#lightingShadowBindGroup = this.#createLightingShadowBindGroup()
+        if (this.#framePlan.pipeline.has('lighting')) {
+            this.#lightingShadowBindGroup =
+                this.#createLightingShadowBindGroup()
+        }
         this.#framePlan.rebuild(this.#antiAliasing)
         this.#frameScene?.camera.resize(width, height)
     }
@@ -318,7 +363,46 @@ export class Renderer implements IRenderer {
 
     set antiAliasing(value: TAntiAliasing) {
         this.#antiAliasing = value
+        if (this.#framePlan?.pipeline.has('fxaa')) {
+            this.#framePlan.pipeline.setEnabled('fxaa', value === 'fxaa')
+        }
         this.#framePlan?.rebuild(value)
+    }
+
+    get pipeline(): RenderPipeline {
+        return this.#framePlan.pipeline
+    }
+
+    setPipeline(
+        pipeline: RenderPipeline,
+        options: { disposePrevious?: boolean } = {}
+    ) {
+        this.#framePlan.setPipeline(pipeline, options)
+        this.setGeometryVariant(pipeline.geometryVariant)
+        if (pipeline.has('lighting')) {
+            this.#lightingShadowBindGroup =
+                this.#createLightingShadowBindGroup()
+        }
+        if (pipeline.has('lighting') || pipeline.has('skybox')) {
+            if (this.#pendingSkybox !== undefined) {
+                const pending = this.#pendingSkybox
+                this.#pendingSkybox = undefined
+                if (pending) {
+                    this.setSkyBoxTexture(pending)
+                } else {
+                    void this.setDefaultSkyBoxTexture()
+                }
+            } else if (!this.#environmentReady) {
+                void this.setDefaultSkyBoxTexture()
+            }
+        }
+    }
+
+    setGeometryVariant(variant: GeometryPipelineVariant) {
+        this.#geometryVariant = variant
+        if (this.#frameScene) {
+            this.#meshGpuData.setGeometryVariant(this.#frameScene, variant)
+        }
     }
 
     get outputSource() {
@@ -331,6 +415,60 @@ export class Renderer implements IRenderer {
         }
         this.#outputSource = value
         this.#framePlan?.setOutputSource(value)
+    }
+
+    #resourceView(id: string): GPUTextureView {
+        const view = this.#frameResources.get(id)
+        if (!view) {
+            throw new Error(`render resource "${id}" is unavailable`)
+        }
+        return view
+    }
+
+    #postInput(view: GPUTextureView): GPUBindGroup {
+        let group = this.#postInputCache.get(view)
+        if (!group) {
+            group = this.device.createBindGroup({
+                label: 'dynamic post input',
+                layout: this.#layouts.post,
+                entries: [{ binding: 0, resource: view }],
+            })
+            this.#postInputCache.set(view, group)
+        }
+        return group
+    }
+
+    #fxaaInput(view: GPUTextureView): GPUBindGroup {
+        let group = this.#fxaaInputCache.get(view)
+        if (!group) {
+            group = this.device.createBindGroup({
+                label: 'dynamic fxaa input',
+                layout: this.#layouts.fxaa,
+                entries: [
+                    { binding: 0, resource: view },
+                    { binding: 1, resource: this.#targets.fxaaSampler },
+                ],
+            })
+            this.#fxaaInputCache.set(view, group)
+        }
+        return group
+    }
+
+    #resetFrameResources(swapchain: GPUTextureView) {
+        this.#frameResources.set('gbuffer.albedo', this.#targets.albedo)
+        this.#frameResources.set('gbuffer.normal', this.#targets.normal)
+        this.#frameResources.set(
+            'gbuffer.metallicRoughness',
+            this.#targets.metallicRoughness
+        )
+        this.#frameResources.set('gbuffer.emission', this.#targets.emission)
+        this.#frameResources.set('depth', this.#targets.depth)
+        this.#frameResources.set('scene.hdr', this.#targets.litColor)
+        this.#frameResources.set('scene.ldr', this.#targets.postColor)
+        this.#frameResources.set('finalColor', swapchain)
+        this.#renderFrameContext.device = this.device
+        this.#renderFrameContext.viewportWidth = this.#context.canvas.width
+        this.#renderFrameContext.viewportHeight = this.#context.canvas.height
     }
 
     public render(scene: IScene) {
@@ -350,6 +488,7 @@ export class Renderer implements IRenderer {
         }
 
         this.#frameScene = scene
+        this.#meshGpuData.setGeometryVariant(scene, this.#geometryVariant)
 
         const staging = this.#staging
         const floats = staging.viewParamsFloats
@@ -398,29 +537,25 @@ export class Renderer implements IRenderer {
         // post-pass exposure (see ViewParams in post.wgsl)
         floats[VIEW_PARAMS_EXPOSURE_SLOT] = this.exposure
 
-        // light ranges are derived exactly once per frame; the shadow
-        // allocator, the light-buffer fade slots and the culling upload all
-        // read the same arrays
-        this.#lightUploader.computeRanges(scene)
-
-        // shadow atlas allocation must run before the lights upload: their
-        // `shadow_caster` pad slots are patched with the caster base indices
-        const casterBases = this.#shadowCasters.allocate(
-            scene,
-            scratchCameraPosition,
-            inverseViewProjection,
-            this.#lightUploader.pointRanges,
-            this.#lightUploader.spotRanges
-        )
-
-        // rewrites the persistent light buffers and the light counts in the
-        // view-params staging (floats 63–65)
-        this.#lightUploader.upload(scene, casterBases)
-        if (scene.pointLights.length > 0 || scene.spotLights.length > 0) {
-            this.#lightUploader.updateCullLights(scene)
+        const lighting = this.#framePlan.pipeline.isEnabled('lighting')
+        if (lighting) {
+            this.#lightUploader.computeRanges(scene)
+            const casterBases = this.#shadowCasters.allocate(
+                scene,
+                scratchCameraPosition,
+                inverseViewProjection,
+                this.#lightUploader.pointRanges,
+                this.#lightUploader.spotRanges
+            )
+            this.#lightUploader.upload(scene, casterBases)
+            if (scene.pointLights.length > 0 || scene.spotLights.length > 0) {
+                this.#lightUploader.updateCullLights(scene)
+            }
         }
         this.#framePlan.flushViewParams()
-        this.#environment.updateFrameParams(scene.camera)
+        if (this.#framePlan.pipeline.isEnabled('skybox')) {
+            this.#environment.updateFrameParams(scene.camera)
+        }
 
         const afterUploads = performance.now()
         Profiler.sample('uploads', afterUploads - frameStart)
@@ -439,15 +574,26 @@ export class Renderer implements IRenderer {
 
         const commandEncoder = this.device.createCommandEncoder()
         this.#framePlan.setProfiling(Profiler.enabled)
-        this.#framePlan.setWorkload(
-            this.#shadowCasters.frameTileCount > 0,
-            scene.pointLights.length > 0 || scene.spotLights.length > 0
-        )
-        this.#framePlan.setSwapchainView(this.#context.getCurrentTextureView())
+        const shadow = lighting && this.#shadowCasters.frameTileCount > 0
+        const culling =
+            lighting &&
+            (scene.pointLights.length > 0 || scene.spotLights.length > 0)
+        const passes = this.#framePlan.resolve(shadow, culling)
+        this.#renderFrameContext.shadow = shadow
+        this.#renderFrameContext.culling = culling
+        const swapchain = this.#context.getCurrentTextureView()
+        this.#framePlan.setSwapchainView(swapchain)
+        this.#resetFrameResources(swapchain)
 
-        const passes = this.#framePlan.passes
-        for (let i = 0; i < passes.length; i++) {
-            this.#passHandlers[passes[i]!](commandEncoder)
+        this.#framePlan.pipeline.beginFrame()
+        try {
+            for (let i = 0; i < passes.length; i++) {
+                this.#renderFrameContext.timestampWrites =
+                    this.#framePlan.timestampWrites(i)
+                passes[i]!.encode?.(commandEncoder, this.#renderFrameContext)
+            }
+        } finally {
+            this.#framePlan.pipeline.endFrame()
         }
 
         const gpuTimingThisFrame =
@@ -482,7 +628,9 @@ export class Renderer implements IRenderer {
         const scene = this.#frameScene
         const meshData = scene.meshRenderDataStorage.data
         const pass = commandEncoder.beginRenderPass(
-            this.#framePlan.geometryPassDescriptor
+            this.#geometryVariant === 'unlit'
+                ? this.#framePlan.unlitGeometryPassDescriptor
+                : this.#framePlan.geometryPassDescriptor
         )
 
         pass.setBindGroup(0, this.#framePlan.viewParamsBindGroup)
@@ -588,6 +736,8 @@ export class Renderer implements IRenderer {
     }
 
     #encodeLightingPass = (commandEncoder: GPUCommandEncoder) => {
+        this.#framePlan.lightingPassDescriptor.colorAttachments[0]!.view =
+            this.#resourceView('scene.hdr')
         const pass = commandEncoder.beginRenderPass(
             this.#framePlan.lightingPassDescriptor
         )
@@ -605,6 +755,8 @@ export class Renderer implements IRenderer {
     #encodeSkyboxPass = (commandEncoder: GPUCommandEncoder) => {
         // composited into the HDR target so the post chain sees the sky and the
         // geometry/sky silhouette gets antialiased too
+        this.#framePlan.skyboxPassDescriptor.colorAttachments[0]!.view =
+            this.#resourceView('scene.hdr')
         const pass = commandEncoder.beginRenderPass(
             this.#framePlan.skyboxPassDescriptor
         )
@@ -615,15 +767,39 @@ export class Renderer implements IRenderer {
     #encodePostPass = (commandEncoder: GPUCommandEncoder) => {
         // exposure → ACES tonemap → sRGB; the debug channel views pass through
         // this shader untouched
+        if (this.#framePlan.pipeline.isEnabled('fxaa')) {
+            this.#framePlan.setPostOutputView(this.#resourceView('scene.ldr'))
+        }
         const pass = commandEncoder.beginRenderPass(
             this.#framePlan.postPassDescriptor
         )
 
         pass.setBindGroup(0, this.#framePlan.viewParamsBindGroup)
-        pass.setBindGroup(1, this.#targets.postBindGroup)
+        pass.setBindGroup(1, this.#postInput(this.#resourceView('scene.hdr')))
         pass.setPipeline(this.#pipelines.post)
         pass.draw(3) // fullscreen triangle
 
+        pass.end()
+    }
+
+    #encodePresentPass = (commandEncoder: GPUCommandEncoder) => {
+        if (this.#framePlan.pipeline.isEnabled('fxaa')) {
+            this.#framePlan.setPostOutputView(this.#resourceView('scene.ldr'))
+        }
+        const pass = commandEncoder.beginRenderPass(
+            this.#framePlan.postPassDescriptor
+        )
+        pass.setBindGroup(0, this.#framePlan.viewParamsBindGroup)
+        pass.setBindGroup(
+            1,
+            this.#postInput(this.#resourceView('gbuffer.albedo'))
+        )
+        pass.setPipeline(
+            this.#framePlan.pipeline.isEnabled('fxaa')
+                ? this.#pipelines.presentLuma
+                : this.#pipelines.present
+        )
+        pass.draw(3)
         pass.end()
     }
 
@@ -633,7 +809,7 @@ export class Renderer implements IRenderer {
         )
 
         pass.setBindGroup(0, this.#framePlan.viewParamsBindGroup)
-        pass.setBindGroup(1, this.#targets.fxaaBindGroup)
+        pass.setBindGroup(1, this.#fxaaInput(this.#resourceView('scene.ldr')))
         pass.setPipeline(this.#pipelines.fxaa)
         pass.draw(3) // fullscreen triangle
 

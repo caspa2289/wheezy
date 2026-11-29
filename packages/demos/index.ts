@@ -1,4 +1,11 @@
-import { engine, initEngine, renderer } from '@wheezy/engine'
+import {
+    createAlbedoPipeline,
+    createDeferredPipeline,
+    engine,
+    FullscreenEffectStage,
+    initEngine,
+    renderer,
+} from '@wheezy/engine'
 import { Demo0 } from './src/Demo0'
 import { Demo1 } from './src/Demo1'
 import { DemoRTC } from './src/DemoRTC'
@@ -65,10 +72,47 @@ const initDebugControls = () => {
         outputSourceDropDown.appendChild(option)
     })
 
+    const pipelineSelector = document.createElement('select')
+    pipelineSelector.append(
+        new Option('Deferred lighting', 'deferred'),
+        new Option('Albedo only', 'albedo')
+    )
+    const effectButton = document.createElement('button')
+    effectButton.textContent = 'Toggle damage flash'
+    effectButton.type = 'button'
+    const damageFlash = new FullscreenEffectStage({
+        id: 'demo-damage-flash',
+        input: 'scene.hdr',
+        output: 'scene.hdr',
+        shader: `
+            fn effect_main(uv: vec2f, color: vec4f) -> vec4f {
+                let edge = smoothstep(0.25, 0.7, distance(uv, vec2f(0.5)));
+                return vec4f(color.rgb + vec3f(edge * 0.8, 0.0, 0.0), color.a);
+            }
+        `,
+    })
+    effectButton.addEventListener('click', () => {
+        if (renderer.pipeline.has(damageFlash.id)) {
+            renderer.pipeline.remove(damageFlash.id)
+        } else {
+            renderer.pipeline.add(damageFlash, { before: 'tonemap' })
+        }
+    })
+    pipelineSelector.addEventListener('change', () => {
+        const albedo = pipelineSelector.value === 'albedo'
+        if (albedo && renderer.pipeline.has(damageFlash.id)) {
+            renderer.pipeline.remove(damageFlash.id)
+        }
+        effectButton.disabled = albedo
+        renderer.setPipeline(
+            albedo ? createAlbedoPipeline() : createDeferredPipeline()
+        )
+    })
+
     renderer.outputSource = defaultOutputSource
     setScene(defaultScene)
 
-    debugContainer.appendChild(outputSourceDropDown)
+    debugContainer.append(outputSourceDropDown, pipelineSelector, effectButton)
 }
 
 const setScene = async (index: number) => {

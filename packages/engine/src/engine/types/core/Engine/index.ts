@@ -1,4 +1,5 @@
 import { type IRenderer } from '../Renderer'
+import { type RenderPipeline } from '../../../core/Renderer/RenderPipeline'
 import { type IScene } from '../Scene'
 import { type IAudioManager } from '../audio'
 import type { ISceneManager } from '../SceneManager'
@@ -27,4 +28,6 @@ export interface IEngineProps {
      * fixed-size embeds keep the historical size-once behavior
      */
     autoResize?: boolean
+    /** defaults to the built-in deferred lighting pipeline */
+    pipeline?: RenderPipeline
 }

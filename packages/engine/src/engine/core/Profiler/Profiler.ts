@@ -18,7 +18,7 @@ export const PROFILER_METRICS = [
     'gpu fxaa',
 ] as const
 
-export type ProfilerMetric = (typeof PROFILER_METRICS)[number]
+export type ProfilerMetric = string
 
 interface Sample {
     t: number
@@ -134,6 +134,9 @@ class ProfilerImpl {
 
     public sample(metric: ProfilerMetric, value: number) {
         if (!this.enabled) return
+        if (this.#hud && !this.#cells.has(metric)) {
+            this.#addMetricRow(metric)
+        }
 
         let ring = this.#samples.get(metric)
         if (!ring) {
@@ -254,19 +257,7 @@ class ProfilerImpl {
         headRow.cells[0]!.style.textAlign = 'left'
 
         for (const metric of PROFILER_METRICS) {
-            const row = table.insertRow()
-            const label = row.insertCell()
-            label.textContent = metric
-            label.style.cssText = 'text-align:left;padding:0 6px'
-
-            const last = row.insertCell()
-            const avg = row.insertCell()
-            for (const cell of [last, avg]) {
-                cell.textContent = 'n/a'
-                cell.style.cssText = 'text-align:right;padding:0 6px'
-            }
-
-            this.#cells.set(metric, { last, avg })
+            this.#addMetricRow(metric, table)
         }
 
         collapseBtn.addEventListener('click', () => {
@@ -317,6 +308,24 @@ class ProfilerImpl {
             HUD_UPDATE_INTERVAL_MS
         )
         this.#updateHud()
+    }
+
+    #addMetricRow(metric: ProfilerMetric, table?: HTMLTableElement) {
+        const target = table ?? this.#hud?.querySelector('table')
+        if (!target || this.#cells.has(metric)) {
+            return
+        }
+        const row = target.insertRow()
+        const label = row.insertCell()
+        label.textContent = metric
+        label.style.cssText = 'text-align:left;padding:0 6px'
+        const last = row.insertCell()
+        const avg = row.insertCell()
+        for (const cell of [last, avg]) {
+            cell.textContent = 'n/a'
+            cell.style.cssText = 'text-align:right;padding:0 6px'
+        }
+        this.#cells.set(metric, { last, avg })
     }
 
     #makeDraggable(
@@ -396,10 +405,7 @@ class ProfilerImpl {
     #updateHud() {
         const now = performance.now()
 
-        for (const metric of PROFILER_METRICS) {
-            const cells = this.#cells.get(metric)
-            if (!cells) continue
-
+        for (const [metric, cells] of this.#cells) {
             const ring = this.#samples.get(metric)
             if (!ring || ring.count === 0) {
                 cells.last.textContent = 'n/a'

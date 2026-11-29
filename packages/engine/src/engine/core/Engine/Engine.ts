@@ -9,7 +9,7 @@ import {
 import { SceneManager } from '../SceneManager'
 import { GameSession } from '../GameSession'
 import { SaveManager } from '../SaveManager'
-import { Renderer } from '../Renderer'
+import { Renderer, type RenderPipeline } from '../Renderer'
 import { Profiler } from '../Profiler'
 import { clearEngineGlobals, setSceneGlobal } from '../globals'
 import { AudioManager } from '../audio'
@@ -40,8 +40,11 @@ export class Engine implements IEngine {
         })
     }
 
-    public async initRenderer(canvas: HTMLCanvasElement) {
-        this.#renderer = new Renderer({ canvas })
+    public async initRenderer(
+        canvas: HTMLCanvasElement,
+        pipeline?: RenderPipeline
+    ) {
+        this.#renderer = new Renderer({ canvas, pipeline })
         await this.#renderer.init()
         Profiler.start()
     }

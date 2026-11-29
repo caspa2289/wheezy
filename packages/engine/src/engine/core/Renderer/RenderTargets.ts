@@ -43,20 +43,16 @@ export class RenderTargets {
     #postBindGroup!: GPUBindGroup
     #fxaaBindGroup!: GPUBindGroup
 
-    // --- shadow atlas (fixed size) ---
-    readonly shadowAtlasTexture: GPUTexture
-    readonly shadowAtlasView: GPUTextureView
+    // --- lazy fixed-size lighting resources ---
+    #shadowAtlasTexture?: GPUTexture
+    #shadowAtlasView?: GPUTextureView
     readonly shadowDepthSampler: GPUSampler
-
-    // --- image-based lighting targets (fixed size; contents rewritten by Environment) ---
-    readonly iblIrradianceTexture: GPUTexture
-    readonly iblPrefilteredTexture: GPUTexture
-    readonly iblBrdfLutTexture: GPUTexture
-    // cube views for the lighting pass; the compute writes go through
-    // 2d-array views because textureStore cannot target a cube view
-    readonly iblIrradianceView: GPUTextureView
-    readonly iblPrefilteredView: GPUTextureView
-    readonly iblBrdfLutView: GPUTextureView
+    #iblIrradianceTexture?: GPUTexture
+    #iblPrefilteredTexture?: GPUTexture
+    #iblBrdfLutTexture?: GPUTexture
+    #iblIrradianceView?: GPUTextureView
+    #iblPrefilteredView?: GPUTextureView
+    #iblBrdfLutView?: GPUTextureView
     // trilinear, so roughness picks between the prefilter mip levels
     readonly iblSampler: GPUSampler
 
@@ -73,61 +69,10 @@ export class RenderTargets {
         this.#context = context
         this.#layouts = layouts
 
-        this.shadowAtlasTexture = device.createTexture({
-            label: 'shadowDepthTexture',
-            size: [SHADOW_ATLAS_SIZE, SHADOW_ATLAS_SIZE, 1],
-            usage:
-                GPUTextureUsage.RENDER_ATTACHMENT |
-                GPUTextureUsage.TEXTURE_BINDING,
-            format: DEFAULT_SHADOW_DEPTH_FORMAT,
-        })
-        this.shadowAtlasView = this.shadowAtlasTexture.createView()
         this.shadowDepthSampler = device.createSampler({
             compare: 'less',
             label: 'shadow depth sampler',
         })
-
-        this.iblIrradianceTexture = device.createTexture({
-            label: 'ibl irradiance',
-            dimension: '2d',
-            size: [IBL_IRRADIANCE_SIZE, IBL_IRRADIANCE_SIZE, 6],
-            format: 'rgba8unorm',
-            usage:
-                GPUTextureUsage.TEXTURE_BINDING |
-                GPUTextureUsage.STORAGE_BINDING,
-        })
-
-        this.iblPrefilteredTexture = device.createTexture({
-            label: 'ibl prefiltered',
-            dimension: '2d',
-            size: [IBL_PREFILTER_SIZE, IBL_PREFILTER_SIZE, 6],
-            format: 'rgba8unorm',
-            mipLevelCount: IBL_PREFILTER_MIP_LEVELS,
-            usage:
-                GPUTextureUsage.TEXTURE_BINDING |
-                GPUTextureUsage.STORAGE_BINDING,
-        })
-
-        this.iblBrdfLutTexture = device.createTexture({
-            label: 'ibl brdf lut',
-            dimension: '2d',
-            size: [IBL_BRDF_LUT_SIZE, IBL_BRDF_LUT_SIZE],
-            // rgba16float, not rg16float: rg16float is not storage-capable in
-            // WebGPU (createTexture rejects STORAGE_BINDING for it), and the
-            // extra precision helps the envBRDF scale/bias terms
-            format: 'rgba16float',
-            usage:
-                GPUTextureUsage.TEXTURE_BINDING |
-                GPUTextureUsage.STORAGE_BINDING,
-        })
-
-        this.iblIrradianceView = this.iblIrradianceTexture.createView({
-            dimension: 'cube',
-        })
-        this.iblPrefilteredView = this.iblPrefilteredTexture.createView({
-            dimension: 'cube',
-        })
-        this.iblBrdfLutView = this.iblBrdfLutTexture.createView()
 
         this.iblSampler = device.createSampler({
             magFilter: 'linear',
@@ -141,6 +86,93 @@ export class RenderTargets {
         })
 
         this.recreateViewportTargets()
+    }
+
+    ensureLightingResources() {
+        if (!this.#shadowAtlasTexture) {
+            this.#shadowAtlasTexture = this.#device.createTexture({
+                label: 'shadowDepthTexture',
+                size: [SHADOW_ATLAS_SIZE, SHADOW_ATLAS_SIZE, 1],
+                usage:
+                    GPUTextureUsage.RENDER_ATTACHMENT |
+                    GPUTextureUsage.TEXTURE_BINDING,
+                format: DEFAULT_SHADOW_DEPTH_FORMAT,
+            })
+            this.#shadowAtlasView = this.#shadowAtlasTexture.createView()
+        }
+        if (!this.#iblIrradianceTexture) {
+            this.#iblIrradianceTexture = this.#device.createTexture({
+                label: 'ibl irradiance',
+                dimension: '2d',
+                size: [IBL_IRRADIANCE_SIZE, IBL_IRRADIANCE_SIZE, 6],
+                format: 'rgba8unorm',
+                usage:
+                    GPUTextureUsage.TEXTURE_BINDING |
+                    GPUTextureUsage.STORAGE_BINDING,
+            })
+            this.#iblIrradianceView = this.#iblIrradianceTexture.createView({
+                dimension: 'cube',
+            })
+        }
+        if (!this.#iblPrefilteredTexture) {
+            this.#iblPrefilteredTexture = this.#device.createTexture({
+                label: 'ibl prefiltered',
+                dimension: '2d',
+                size: [IBL_PREFILTER_SIZE, IBL_PREFILTER_SIZE, 6],
+                format: 'rgba8unorm',
+                mipLevelCount: IBL_PREFILTER_MIP_LEVELS,
+                usage:
+                    GPUTextureUsage.TEXTURE_BINDING |
+                    GPUTextureUsage.STORAGE_BINDING,
+            })
+            this.#iblPrefilteredView = this.#iblPrefilteredTexture.createView({
+                dimension: 'cube',
+            })
+        }
+        if (!this.#iblBrdfLutTexture) {
+            this.#iblBrdfLutTexture = this.#device.createTexture({
+                label: 'ibl brdf lut',
+                size: [IBL_BRDF_LUT_SIZE, IBL_BRDF_LUT_SIZE],
+                format: 'rgba16float',
+                usage:
+                    GPUTextureUsage.TEXTURE_BINDING |
+                    GPUTextureUsage.STORAGE_BINDING,
+            })
+            this.#iblBrdfLutView = this.#iblBrdfLutTexture.createView()
+        }
+    }
+
+    get shadowAtlasTexture() {
+        this.ensureLightingResources()
+        return this.#shadowAtlasTexture!
+    }
+    get shadowAtlasView() {
+        this.ensureLightingResources()
+        return this.#shadowAtlasView!
+    }
+    get iblIrradianceTexture() {
+        this.ensureLightingResources()
+        return this.#iblIrradianceTexture!
+    }
+    get iblPrefilteredTexture() {
+        this.ensureLightingResources()
+        return this.#iblPrefilteredTexture!
+    }
+    get iblBrdfLutTexture() {
+        this.ensureLightingResources()
+        return this.#iblBrdfLutTexture!
+    }
+    get iblIrradianceView() {
+        this.ensureLightingResources()
+        return this.#iblIrradianceView!
+    }
+    get iblPrefilteredView() {
+        this.ensureLightingResources()
+        return this.#iblPrefilteredView!
+    }
+    get iblBrdfLutView() {
+        this.ensureLightingResources()
+        return this.#iblBrdfLutView!
     }
 
     get albedo() {

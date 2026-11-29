@@ -15,6 +15,12 @@ const scenarios = args.scenario
     ? [args.scenario]
     : [
           'geometry',
+          'pipeline-albedo',
+          'pipeline-default',
+          'pipeline-effect',
+          'pipeline-effect-toggle',
+          'pipeline-effects-4',
+          'pipeline-resize',
           'lights',
           'shadows',
           'skinning',
@@ -22,6 +28,8 @@ const scenarios = args.scenario
           'scripts',
           'physics',
           'graph',
+          'pipeline-variants',
+          'pipeline-planning',
           'environment',
       ]
 const outputDir = `${import.meta.dir}/results`
@@ -209,6 +217,35 @@ try {
                     response.exceptionDetails.text
             )
         const result = response.result.value
+        if (
+            scenario === 'pipeline-albedo' &&
+            (result.drawCallsPerFrame !== 1 ||
+                result.computeDispatchesPerFrame !== 0 ||
+                !result.metrics['gpu present'] ||
+                Object.keys(result.metrics).some((metric) =>
+                    ['gpu shadow', 'gpu culling', 'gpu lighting'].includes(
+                        metric
+                    )
+                ))
+        ) {
+            throw new Error(
+                `Albedo pipeline executed excluded work: ${JSON.stringify(result)}`
+            )
+        }
+        if (
+            scenario === 'pipeline-effect' &&
+            !result.metrics['gpu player-damage-flash']
+        ) {
+            throw new Error(
+                `Custom effect did not execute: ${JSON.stringify(result)}`
+            )
+        }
+        if (
+            scenario === 'pipeline-effects-4' &&
+            [0, 1, 2, 3].some((index) => !result.metrics[`gpu effect-${index}`])
+        ) {
+            throw new Error('Not every chained effect produced GPU timings')
+        }
         if (args.screenshots === 'true') {
             const shot = await cdp.send('Page.captureScreenshot', {
                 format: 'png',
@@ -225,6 +262,17 @@ try {
         })
         result.heapAfterGC = memory.result.value
         result.issues = cdp.issues.slice(issueStart)
+        if (
+            (scenario === 'pipeline-effect' ||
+                scenario === 'pipeline-effect-toggle' ||
+                scenario === 'pipeline-effects-4' ||
+                scenario === 'pipeline-resize') &&
+            result.issues.length > 0
+        ) {
+            throw new Error(
+                `Custom effect browser errors: ${result.issues.join('\n---\n')}`
+            )
+        }
         results.push(result)
         await cdp.send('Runtime.evaluate', {
             expression: 'globalThis.__wheezyBenchmark.finish()',
@@ -250,7 +298,10 @@ try {
     if (
         !lifecycle.disposed ||
         !lifecycle.reinitialized ||
-        !lifecycle.rendered
+        !lifecycle.rendered ||
+        !lifecycle.customPipeline ||
+        lifecycle.customStartupTextureBytes >=
+            lifecycle.defaultStartupTextureBytes
     ) {
         throw new Error(
             `Lifecycle verification failed: ${JSON.stringify(lifecycle)}`

@@ -12,6 +12,7 @@ import { Engine } from './Engine'
 export const initEngine = async ({
     canvas,
     autoResize,
+    pipeline,
 }: IEngineProps): Promise<IEngine> => {
     if (isEngineReady()) {
         console.warn('Engine has already been instanced')
@@ -20,7 +21,7 @@ export const initEngine = async ({
 
     try {
         const engineInstance = new Engine()
-        await engineInstance.initRenderer(canvas)
+        await engineInstance.initRenderer(canvas, pipeline)
         engineInstance.initAudio()
         if (autoResize) {
             engineInstance.observeCanvas(canvas)

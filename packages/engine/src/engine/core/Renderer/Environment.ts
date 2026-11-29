@@ -44,9 +44,9 @@ export class Environment {
     #brdfReady = false
 
     #iblEnvBG!: GPUBindGroup
-    #iblIrradianceOutBG: GPUBindGroup
+    #iblIrradianceOutBG?: GPUBindGroup
     #iblPrefilterOutBGs: GPUBindGroup[] = []
-    #iblLutOutBG: GPUBindGroup
+    #iblLutOutBG?: GPUBindGroup
 
     constructor(
         device: GPUDevice,
@@ -80,12 +80,27 @@ export class Environment {
             size: SKYBOX_UNIFORM_BUFFER_SIZE,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         })
+    }
 
-        // the output bind groups are static: the IBL targets never change,
-        // only their contents (see #prefilterEnvironment)
+    /** cube view of the current skybox — bound into per-mesh material bind groups */
+    get skyboxCubeView() {
+        return this.#skyboxCubeView
+    }
+
+    get skyboxSampler() {
+        return this.#skyboxSampler
+    }
+
+    #ensureIblBindGroups() {
+        if (this.#iblIrradianceOutBG) {
+            return
+        }
+        const device = this.#device
+        const targets = this.#targets
+        targets.ensureLightingResources()
         this.#iblIrradianceOutBG = device.createBindGroup({
             label: 'ibl irradiance output',
-            layout: layouts.iblCubeOut,
+            layout: this.#layouts.iblCubeOut,
             entries: [
                 {
                     binding: 0,
@@ -95,14 +110,11 @@ export class Environment {
                 },
             ],
         })
-
-        // one output bind group per prefilter mip: WGSL's textureStore has no
-        // mip argument, so each level is written through its own single-mip view
         for (let mip = 0; mip < IBL_PREFILTER_MIP_LEVELS; mip++) {
             this.#iblPrefilterOutBGs.push(
                 device.createBindGroup({
                     label: `ibl prefilter output mip ${mip}`,
-                    layout: layouts.iblCubeOut,
+                    layout: this.#layouts.iblCubeOut,
                     entries: [
                         {
                             binding: 0,
@@ -116,21 +128,11 @@ export class Environment {
                 })
             )
         }
-
         this.#iblLutOutBG = device.createBindGroup({
             label: 'ibl brdf lut output',
-            layout: layouts.iblLutOut,
+            layout: this.#layouts.iblLutOut,
             entries: [{ binding: 1, resource: targets.iblBrdfLutView }],
         })
-    }
-
-    /** cube view of the current skybox — bound into per-mesh material bind groups */
-    get skyboxCubeView() {
-        return this.#skyboxCubeView
-    }
-
-    get skyboxSampler() {
-        return this.#skyboxSampler
     }
 
     async setDefaultSkyBoxTexture() {
@@ -251,6 +253,7 @@ export class Environment {
      * skybox assignment, not per frame.
      */
     #prefilterEnvironment() {
+        this.#ensureIblBindGroups()
         const device = this.#device
         const pipelines = this.#pipelines
 
@@ -264,7 +267,7 @@ export class Environment {
         pass.setBindGroup(0, this.#iblEnvBG)
 
         pass.setPipeline(pipelines.iblIrradiance)
-        pass.setBindGroup(1, this.#iblIrradianceOutBG)
+        pass.setBindGroup(1, this.#iblIrradianceOutBG!)
         pass.dispatchWorkgroups(
             IBL_IRRADIANCE_SIZE / 8,
             IBL_IRRADIANCE_SIZE / 8,
@@ -284,7 +287,7 @@ export class Environment {
 
         if (!this.#brdfReady) {
             pass.setPipeline(pipelines.iblBrdfLut)
-            pass.setBindGroup(1, this.#iblLutOutBG)
+            pass.setBindGroup(1, this.#iblLutOutBG!)
             pass.dispatchWorkgroups(
                 IBL_BRDF_LUT_SIZE / 8,
                 IBL_BRDF_LUT_SIZE / 8,

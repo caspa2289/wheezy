@@ -24,6 +24,16 @@ import {
     renderer,
 } from '../index'
 import { mat4, vec3, vec4 } from 'wgpu-matrix'
+import {
+    FINAL_RENDER_RESOURCE,
+    RenderPipeline,
+    type RenderStage,
+} from '../src/engine/core/Renderer/RenderPipeline'
+import {
+    createAlbedoPipeline,
+    createDeferredPipeline,
+} from '../src/engine/core/Renderer/PipelinePresets'
+import { FullscreenEffectStage } from '../src/engine/core/Renderer/FullscreenEffectStage'
 
 type MetricStats = { mean: number; median: number; p95: number; count: number }
 type ScenarioResult = {
@@ -455,6 +465,100 @@ const buildScenario = async (
 ): Promise<Record<string, number>> => {
     if (name === 'geometry') {
         grid(scene, 2000)
+    } else if (name === 'pipeline-albedo') {
+        renderer.setPipeline(createAlbedoPipeline())
+        grid(scene, 600, true)
+        addPointLights(scene, 32, false)
+        addShadowLights(scene)
+    } else if (name === 'pipeline-effect') {
+        renderer.setPipeline(createDeferredPipeline())
+        renderer.pipeline.add(
+            new FullscreenEffectStage({
+                id: 'player-damage-flash',
+                input: 'scene.hdr',
+                output: 'scene.hdr',
+                shader: `
+                    fn effect_main(uv: vec2f, color: vec4f) -> vec4f {
+                        let flash = 0.25 + 0.25 * sin(uv.x * 3.14159265);
+                        return vec4f(color.rgb + vec3f(flash, 0.0, flash), color.a);
+                    }
+                `,
+            }),
+            { before: 'tonemap' }
+        )
+        grid(scene, 600, true)
+        addPointLights(scene, 32, false)
+        addShadowLights(scene)
+    } else if (name === 'pipeline-effect-toggle') {
+        renderer.setPipeline(createDeferredPipeline())
+        const effect = new FullscreenEffectStage({
+            id: 'player-damage-flash',
+            input: 'scene.hdr',
+            output: 'scene.hdr',
+            shader: `
+                fn effect_main(uv: vec2f, color: vec4f) -> vec4f {
+                    return vec4f(color.rgb * 0.75 + vec3f(0.1, 0.0, 0.1), color.a);
+                }
+            `,
+        })
+        let tick = 0
+        scene.frame = () => {
+            tick++
+            if (tick % 15 !== 0) return
+            if (renderer.pipeline.has(effect.id)) {
+                renderer.pipeline.remove(effect.id)
+            } else {
+                renderer.pipeline.add(effect, { before: 'tonemap' })
+            }
+        }
+        grid(scene, 200, true)
+        addShadowLights(scene)
+    } else if (name === 'pipeline-effects-4') {
+        renderer.setPipeline(createDeferredPipeline())
+        for (let i = 0; i < 4; i++) {
+            renderer.pipeline.add(
+                new FullscreenEffectStage({
+                    id: `effect-${i}`,
+                    input: 'scene.hdr',
+                    output: 'scene.hdr',
+                    shader: `
+                        fn effect_main(uv: vec2f, color: vec4f) -> vec4f {
+                            return vec4f(color.rgb * 0.98, color.a);
+                        }
+                    `,
+                }),
+                { before: 'tonemap' }
+            )
+        }
+        grid(scene, 200, true)
+        addShadowLights(scene)
+    } else if (name === 'pipeline-resize') {
+        renderer.setPipeline(createDeferredPipeline())
+        renderer.pipeline.add(
+            new FullscreenEffectStage({
+                id: 'resize-effect',
+                input: 'scene.hdr',
+                output: 'scene.hdr',
+                shader: `
+                    fn effect_main(uv: vec2f, color: vec4f) -> vec4f {
+                        return color;
+                    }
+                `,
+            }),
+            { before: 'tonemap' }
+        )
+        let tick = 0
+        scene.frame = () => {
+            tick++
+            if (tick === 30) renderer.resize(640, 360)
+            if (tick === 60) renderer.resize(1280, 720)
+        }
+        grid(scene, 200, true)
+        addShadowLights(scene)
+    } else if (name === 'pipeline-default') {
+        grid(scene, 600, true)
+        addPointLights(scene, 32, false)
+        addShadowLights(scene)
     } else if (name === 'lights') {
         grid(scene, 600)
         addPointLights(scene, 96, false)
@@ -590,6 +694,49 @@ const buildScenario = async (
         for (let i = 0; i < 1000; i++)
             scene.objectManager.resolveWorldMatrix(deepest, output)
         return { resolveDeep1000Ms: performance.now() - start }
+    } else if (name === 'pipeline-variants') {
+        const coldStart = performance.now()
+        renderer.setGeometryVariant('unlit')
+        const coldMs = performance.now() - coldStart
+        const warmStart = performance.now()
+        for (let i = 0; i < 1000; i++) {
+            renderer.setGeometryVariant(i % 2 === 0 ? 'deferred' : 'unlit')
+        }
+        renderer.setGeometryVariant('deferred')
+        return {
+            geometryVariantColdMs: coldMs,
+            geometryVariantWarmMeanMs: (performance.now() - warmStart) / 1000,
+        }
+    } else if (name === 'pipeline-planning') {
+        const stages: RenderStage[] = [
+            { id: 'geometry', writes: ['scene.color'] },
+            {
+                id: 'overlay',
+                reads: ['scene.color'],
+                writes: ['scene.color'],
+                shouldRun: (frame: { overlay: boolean }) => frame.overlay,
+            },
+            {
+                id: 'present',
+                reads: ['scene.color'],
+                writes: [FINAL_RENDER_RESOURCE],
+            },
+        ]
+        const pipeline = new RenderPipeline(stages)
+        const compileStart = performance.now()
+        for (let i = 0; i < 200; i++) {
+            pipeline.replace(stages)
+            pipeline.compile()
+        }
+        const compileMeanMs = (performance.now() - compileStart) / 200
+        const resolveStart = performance.now()
+        for (let i = 0; i < 10_000; i++) {
+            pipeline.resolve({ overlay: (i & 1) === 0 })
+        }
+        return {
+            pipelineCompileMeanMs: compileMeanMs,
+            pipelineResolveMeanMs: (performance.now() - resolveStart) / 10_000,
+        }
     } else if (name === 'environment') {
         grid(scene, 1)
         const timings: number[] = []
@@ -713,10 +860,17 @@ const api = {
     },
     async lifecycle() {
         engine.dispose()
+        textureBytes.clear()
+        bufferBytes.clear()
         const disposed = !isEngineReady()
         await initEngine({
             canvas: document.getElementById('benchmark') as HTMLCanvasElement,
+            pipeline: createAlbedoPipeline(),
         })
+        const customStartupTextureBytes = [...textureBytes.values()].reduce(
+            (sum, value) => sum + value,
+            0
+        )
         const scene = await createScene()
         grid(scene, 1)
         activeScene = scene
@@ -726,6 +880,9 @@ const api = {
             disposed,
             reinitialized: isEngineReady(),
             rendered: engine.scene === scene,
+            customPipeline: renderer.pipeline.geometryVariant === 'unlit',
+            defaultStartupTextureBytes,
+            customStartupTextureBytes,
         }
     },
     async finish() {
@@ -734,14 +891,19 @@ const api = {
         engine.scene = undefined
         await nextFrame()
         scene?.dispose()
+        renderer.setPipeline(createDeferredPipeline())
         await nextFrame()
     },
 }
 
+instrument()
 await initEngine({
     canvas: document.getElementById('benchmark') as HTMLCanvasElement,
 })
-instrument()
+const defaultStartupTextureBytes = [...textureBytes.values()].reduce(
+    (sum, value) => sum + value,
+    0
+)
 ;(
     globalThis as unknown as { __wheezyBenchmark: typeof api }
 ).__wheezyBenchmark = api

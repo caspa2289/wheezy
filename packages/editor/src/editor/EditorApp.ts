@@ -1,4 +1,12 @@
-import { engine, IndexedDbSaveStore, Profiler, renderer } from '@wheezy/engine'
+import {
+    createAlbedoPipeline,
+    createDeferredPipeline,
+    engine,
+    IndexedDbSaveStore,
+    Profiler,
+    renderer,
+    type RenderPipeline,
+} from '@wheezy/engine'
 import { mat4, vec3 } from 'wgpu-matrix'
 import {
     applyDocument,
@@ -107,6 +115,8 @@ export class EditorApp {
     #mode: TEditorMode = 'edit'
     #loaded = false
     #busy = false
+    #editPipeline?: RenderPipeline
+    #runtimePipeline?: RenderPipeline
     #statusOverride?: string
     #project!: IProjectDocument
     #activeSceneId = 'default'
@@ -177,6 +187,7 @@ export class EditorApp {
                 )
                 this.#syncGizmoSpace()
             },
+            onTogglePipeline: () => this.#togglePipeline(),
         })
 
         this.#proxies = new PickProxies(
@@ -523,6 +534,7 @@ export class EditorApp {
         this.#ui.setTool(this.#tool)
         this.#syncGizmoToggles()
         this.#syncGizmoSpace()
+        this.#syncPipelineMode()
         this.scene.cameraRig.onSpeedChange = (speed) => {
             this.#ui.setStatus(`camera speed: ${speed.toFixed(2)}`)
         }
@@ -637,6 +649,12 @@ export class EditorApp {
         const sceneId = fromStartup
             ? this.#project.startupScene
             : this.#activeSceneId
+        this.#editPipeline = renderer.pipeline
+        renderer.setPipeline(
+            this.#runtimePipeline ??
+                createDeferredPipeline({}, renderer.antiAliasing),
+            { disposePrevious: false }
+        )
         await engine.scenes.change(sceneId)
         this.#mode = 'play'
         Profiler.spawn()
@@ -649,6 +667,13 @@ export class EditorApp {
     async #exitPlay() {
         await engine.scenes.clear()
         engine.session.clear()
+        this.#runtimePipeline = renderer.pipeline
+        renderer.setPipeline(
+            this.#editPipeline ??
+                createAlbedoPipeline({}, renderer.antiAliasing),
+            { disposePrevious: false }
+        )
+        this.#syncPipelineMode()
         this.#mode = 'edit'
         Profiler.despawn()
         engine.scene = this.scene
@@ -1832,6 +1857,28 @@ export class EditorApp {
 
     #syncGizmoSpace() {
         this.#ui.setGizmoSpace(this.#gizmo.space)
+    }
+
+    #syncPipelineMode() {
+        this.#ui.setPipelineMode(
+            renderer.pipeline.geometryVariant === 'unlit'
+                ? 'albedo'
+                : 'deferred'
+        )
+    }
+
+    #togglePipeline() {
+        const albedo = renderer.pipeline.geometryVariant !== 'unlit'
+        renderer.setPipeline(
+            albedo
+                ? createAlbedoPipeline({}, renderer.antiAliasing)
+                : createDeferredPipeline({}, renderer.antiAliasing)
+        )
+        this.#syncPipelineMode()
+        this.#updateStatus(
+            albedo ? 'Pipeline: albedo' : 'Pipeline: full lighting',
+            true
+        )
     }
 
     #isTypingTarget(target: EventTarget | null) {
