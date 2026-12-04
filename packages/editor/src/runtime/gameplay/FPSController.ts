@@ -1,5 +1,9 @@
 import { mat4, vec3 } from 'wgpu-matrix'
-import { type ICharacterController, type IGameObject } from '@wheezy/engine'
+import {
+    type ICharacterController,
+    type IGameObject,
+    type PerspectiveCamera,
+} from '@wheezy/engine'
 import { Stuff } from '@wheezy/engine/src/utils/Stuff'
 
 export interface FPSControllerProps {
@@ -14,6 +18,8 @@ export interface FPSControllerProps {
      * GameObject needs a kinematic RigidBody + Collider; see CharacterController.
      */
     character?: ICharacterController
+    /** Camera receiving pitch in grounded mode; the body itself only yaws. */
+    camera?: PerspectiveCamera
 }
 
 // per-frame scratch: the yaw/pitch rotation and one axis vector reused for
@@ -60,9 +66,11 @@ export class FPSController {
 
     #verticalVelocity = 0
     #active = true
+    #cameraOwnsPitch = false
 
     canvas: HTMLCanvasElement
     gameObject: IGameObject
+    camera?: PerspectiveCamera
 
     #listeners: Array<
         [EventTarget, string, EventListenerOrEventListenerObject]
@@ -72,6 +80,7 @@ export class FPSController {
         this.canvas = props.canvas
         this.gameObject = props.gameObject
         this.character = props.character
+        this.camera = props.camera
 
         // adopt the object's current orientation (e.g. from pointAt) so the
         // first update() doesn't snap it back to yaw/pitch zero
@@ -178,8 +187,8 @@ export class FPSController {
             return
         }
 
-        // yaw around Y, then pitch around X (roll stays zero) — the same
-        // composition PerspectiveCamera.update and GameObject.pointAt use
+        // Free flight pitches the whole rig. Grounded mode splits this into
+        // body yaw and camera pitch below so the capsule remains upright.
         mat4.rotateX(
             mat4.rotationY(this.yaw, scratchRotation),
             this.pitch,
@@ -189,6 +198,12 @@ export class FPSController {
         if (this.character) {
             this.#updateGrounded(transform, deltaTime)
             return
+        }
+        if (this.#cameraOwnsPitch && this.camera) {
+            this.camera.yaw = 0
+            this.camera.pitch = 0
+            this.camera.update()
+            this.#cameraOwnsPitch = false
         }
 
         const targetVelocity = vec3.create()
@@ -221,24 +236,28 @@ export class FPSController {
     }
 
     /**
-     * Grounded mode (root-body): mouse-look rotation goes into the Transform
-     * (keeping the position column — the physics sync owns it and writes the
-     * simulated pose later this frame, after `move` has fed the kinematic
-     * target). Horizontal wish direction uses yaw only (pitch never pulls the
-     * character off the ground); Space jumps while grounded; gravity is
-     * integrated in real seconds.
+     * Grounded mode (root-body): yaw goes into the body Transform while pitch
+     * stays on the camera, keeping the capsule upright. The position column is
+     * preserved because physics writes the simulated pose after `move`.
+     * Horizontal wish direction also uses yaw only; Space jumps while grounded
+     * and gravity is integrated in real seconds.
      */
     #updateGrounded(transform: IGameObject['transform'], deltaTime: number) {
         const dtSeconds = deltaTime
 
-        // rotation only — preserve the physics-synced position column
+        mat4.rotationY(this.yaw, scratchYawRotation)
         const position = vec3.copy(transform.position)
-        mat4.copy(scratchRotation, transform.matrix)
+        mat4.copy(scratchYawRotation, transform.matrix)
         vec3.copy(position, transform.position)
+        if (this.camera) {
+            this.camera.yaw = 0
+            this.camera.pitch = this.pitch
+            this.camera.update()
+            this.#cameraOwnsPitch = true
+        }
 
         const deltaRight = this.#getSign(this.moveRight, this.moveLeft)
         const deltaBack = this.#getSign(this.moveBack, this.moveForward)
-        mat4.rotationY(this.yaw, scratchYawRotation)
         vec3.zero(scratchWish)
         mat4.getAxis(scratchYawRotation, 0, scratchAxis)
         vec3.addScaled(scratchWish, scratchAxis, deltaRight, scratchWish)

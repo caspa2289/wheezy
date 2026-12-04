@@ -108,6 +108,7 @@ export class Demo1 extends Scene implements IScene {
         this.#controller = new FPSController({
             gameObject: this.#player,
             canvas: renderer.context.canvas as HTMLCanvasElement,
+            camera: this.camera as PerspectiveCamera,
         })
     }
 

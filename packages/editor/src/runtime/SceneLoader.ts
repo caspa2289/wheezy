@@ -3,6 +3,7 @@ import {
     Scene,
     EntityTypes,
     type IScenePersistence,
+    type PerspectiveCamera,
 } from '@wheezy/engine'
 import { applyDocument, type IApplyOptions } from './document/apply'
 import { serializeScene } from './document/serialize'
@@ -169,6 +170,8 @@ export class RuntimeScene extends Scene {
                         canvas: renderer.context.canvas as HTMLCanvasElement,
                         gameObject,
                         character,
+                        camera: this.bindings.activeCamera as
+                            PerspectiveCamera | undefined,
                     })
                 )
             }

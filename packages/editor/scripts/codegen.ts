@@ -216,6 +216,7 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
 
     // ---------- nodes ----------
     const nodeLines: string[] = []
+    const fpsControllerVars: string[] = []
     const nodeBody = (line: string) => nodeLines.push(`    ${line}`)
     const nodeVars = new Map<string, string>()
     /** model-root variable per node id (animator components reference it) */
@@ -619,6 +620,7 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
                 nodeBody(
                     `const ${varName}Fps = new FPSController({ canvas, gameObject: ${varName}, character: ${controllerVar} })`
                 )
+                fpsControllerVars.push(`${varName}Fps`)
                 nodeBody(`frameUpdates.push((dt) => ${varName}Fps.update(dt))`)
                 break
             }
@@ -701,6 +703,11 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
         out.push(``)
         if (activeCameraVar) {
             out.push(`    scene.camera = ${activeCameraVar}`)
+            for (const controller of fpsControllerVars) {
+                out.push(
+                    `    ${controller}.camera = scene.camera as PerspectiveCamera`
+                )
+            }
         }
         out.push(`    return scene`, `}`)
         return out.join('\n') + '\n'

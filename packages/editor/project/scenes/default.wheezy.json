@@ -86,30 +86,6 @@
             ]
         },
         {
-            "id": "8b22b674-6cc2-46ea-a9c1-a522bec627de",
-            "name": "DamagedHelmet",
-            "parent": null,
-            "transform": {
-                "matrix": [
-                    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0.17161846160888672,
-                    2.4057884216308594, 2.7113687992095947, 1
-                ]
-            },
-            "components": [
-                {
-                    "type": "model",
-                    "asset": "DamagedHelmet",
-                    "materials": {
-                        "material:0": {
-                            "baseColor": [1, 1, 1],
-                            "metallic": 1,
-                            "roughness": 1
-                        }
-                    }
-                }
-            ]
-        },
-        {
             "id": "31eb4459-b796-4322-999e-378216b757e6",
             "name": "Player(FP)",
             "parent": null,
@@ -173,6 +149,30 @@
                 {
                     "type": "audioListener",
                     "enabled": true
+                }
+            ]
+        },
+        {
+            "id": "8b22b674-6cc2-46ea-a9c1-a522bec627de",
+            "name": "DamagedHelmet",
+            "parent": null,
+            "transform": {
+                "matrix": [
+                    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0.17161846160888672,
+                    2.4057884216308594, 2.7113687992095947, 1
+                ]
+            },
+            "components": [
+                {
+                    "type": "model",
+                    "asset": "DamagedHelmet",
+                    "materials": {
+                        "material:0": {
+                            "baseColor": [1, 1, 1],
+                            "metallic": 1,
+                            "roughness": 1
+                        }
+                    }
                 }
             ]
         }
