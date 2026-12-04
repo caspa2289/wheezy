@@ -53,6 +53,20 @@ export class Engine implements IEngine {
         this.audio.init()
     }
 
+    /**
+     * Keeps the render resolution locked to the canvas's CSS size in device
+     * pixels (`clientWidth × devicePixelRatio`), via a ResizeObserver. Enabled
+     * by `initEngine({ autoResize: true })`.
+     *
+     * This **overrides any manual `renderer.resize`** on the next layout
+     * change, so to hold a fixed off-screen resolution (an 8K capture, say)
+     * either skip `autoResize` and drive `resize` yourself, or set the canvas's
+     * CSS size so that CSS × devicePixelRatio equals the target.
+     *
+     * The canvas must have a CSS size of its own: with none, `clientWidth`
+     * follows the backing store, so this observer would feed `resize` its own
+     * output.
+     */
     public observeCanvas(canvas: HTMLCanvasElement) {
         this.#resizeObserver?.disconnect()
         this.#resizeObserver = new ResizeObserver(() => {

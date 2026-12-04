@@ -282,10 +282,18 @@ export class Renderer implements IRenderer {
     /**
      * Resizes the rendering viewport (device pixels): backs the canvas at the
      * new size, recreates every viewport-sized target and bind group, resizes
-     * the light-culling cluster grid, rebuilds the frame plan and the
-     * lighting bind group, and rebuilds the last rendered scene's active
-     * camera projection. Cameras of not-yet-rendered scenes must be
-     * constructed (or `resize`d) with the new canvas size by their creator.
+     * the light-culling cluster grid, rebinds the decal depth view, rebuilds
+     * the frame plan and the lighting bind group, and rebuilds the last
+     * rendered scene's active camera projection. Cameras of not-yet-rendered
+     * scenes must be constructed (or `resize`d) with the new canvas size by
+     * their creator.
+     *
+     * This is the ONLY resolution control — there is no scale factor or
+     * supersampling path, so rendering above the display size means passing a
+     * larger size here (each side capped by `maxTextureDimension2D`, 8192 by
+     * default). Beware `Engine.observeCanvas`/`initEngine({ autoResize })`,
+     * which re-imposes CSS size × devicePixelRatio on the next layout change,
+     * and the VRAM cost: the viewport-sized targets total ~40 bytes/pixel.
      */
     public resize(width: number, height: number) {
         const canvas = this.#context.canvas

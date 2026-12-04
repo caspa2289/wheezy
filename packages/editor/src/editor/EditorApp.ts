@@ -76,7 +76,11 @@ import { showConfirmDialog, showTextDialog } from './ui/dialogs'
 import { HierarchyPanel, SCENE_SELECTION } from './ui/hierarchy'
 import { InspectorPanel, defaultDecalJson } from './ui/inspector'
 import { ScenesPanel } from './ui/scenes'
-import { buildEditorUi, type EditorUi } from './ui/shell'
+import {
+    buildEditorUi,
+    type EditorUi,
+    type TResolutionChoice,
+} from './ui/shell'
 
 export type TEditorMode = 'edit' | 'play'
 
@@ -136,6 +140,10 @@ export class EditorApp {
     #paintDecals = false
     /** image asset the paint brush uses, set by dropping one into the viewport */
     #paintAssetId?: string
+    /** render-resolution override — session-only, never written to a document */
+    #resolution: TResolutionChoice = { kind: 'scale', scale: 1 }
+    #resolutionObserver?: ResizeObserver
+    #renderSizeLabel = 'native'
     #hierarchy: HierarchyPanel
     #inspector: InspectorPanel
     #scenes?: ScenesPanel
@@ -201,6 +209,9 @@ export class EditorApp {
             },
             onTogglePipeline: () => this.#togglePipeline(),
             onTogglePaintDecals: () => this.togglePaintDecals(),
+            onResolutionChoice: (choice) => {
+                void this.setResolution(choice)
+            },
         })
 
         this.#proxies = new PickProxies(
@@ -559,6 +570,10 @@ export class EditorApp {
         this.#syncGizmoToggles()
         this.#syncGizmoSpace()
         this.#syncPipelineMode()
+        // the editor owns resizing (initEngine gets autoResize: false), so the
+        // observer is also what applies the initial native size
+        this.#observeResolution()
+        this.#applyResolution()
         this.scene.cameraRig.onSpeedChange = (speed) => {
             this.#ui.setStatus(`camera speed: ${speed.toFixed(2)}`)
         }
@@ -593,6 +608,11 @@ export class EditorApp {
                 app.paintAssetId = assetId
             },
             paintDecalAt: (x: number, y: number) => app.paintDecalAt(x, y),
+            resolution: () => app.resolution,
+            renderSize: () => app.renderSize,
+            renderSizePixels: () => app.renderSizePixels,
+            setResolution: (choice: TResolutionChoice) =>
+                app.setResolution(choice),
             createNode: (spec: ICreateNodeSpec) => app.createNode(spec),
             savePrefab: (nodeId?: string) => app.savePrefab(nodeId),
             instantiatePrefab: (path: string, parentNodeId?: string | null) =>
@@ -1944,6 +1964,121 @@ export class EditorApp {
         return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA'
     }
 
+    // ---------- render resolution ----------
+
+    /** the active resolution choice */
+    get resolution(): TResolutionChoice {
+        return this.#resolution
+    }
+
+    /** the backing-store size now in effect, for the status bar and tests */
+    get renderSize(): string {
+        return this.#renderSizeLabel
+    }
+
+    /** backing-store width/height currently applied to the canvas */
+    get renderSizePixels(): { width: number; height: number } {
+        return { width: this.#canvas.width, height: this.#canvas.height }
+    }
+
+    async setResolution(choice: TResolutionChoice) {
+        if (choice.kind !== 'custom') {
+            this.#resolution = choice
+            this.#applyResolution()
+            return
+        }
+        const answer = await showTextDialog({
+            title: 'Custom render resolution',
+            label: 'Width x height in pixels',
+            value:
+                this.#resolution.kind === 'absolute'
+                    ? `${this.#resolution.width}x${this.#resolution.height}`
+                    : '1920x1080',
+        })
+        if (!answer) {
+            return
+        }
+        const parsed = /^\s*(\d{1,5})\s*[x×*,]\s*(\d{1,5})\s*$/.exec(answer)
+        if (!parsed) {
+            this.#updateStatus(
+                `invalid resolution '${answer.trim()}' — expected e.g. 1920x1080`,
+                true
+            )
+            return
+        }
+        this.#resolution = {
+            kind: 'absolute',
+            width: Number(parsed[1]),
+            height: Number(parsed[2]),
+        }
+        this.#applyResolution()
+    }
+
+    /**
+     * Applies the current resolution choice to the canvas backing store.
+     *
+     * Scale mode leaves the canvas filling the window, so its CSS aspect always
+     * matches the backing store. Absolute mode letterboxes the canvas to the
+     * target aspect — that is not cosmetic: `screenRay` unprojects through the
+     * canvas's CSS rect while `Camera.resize` builds the projection from the
+     * backing store, so a mismatch would silently put picking, gizmo drags and
+     * decal painting in the wrong place.
+     */
+    #applyResolution() {
+        const canvas = this.#canvas
+        const dpr = window.devicePixelRatio || 1
+        const viewWidth = Math.max(1, document.body.clientWidth)
+        const viewHeight = Math.max(1, document.body.clientHeight)
+        let width: number
+        let height: number
+        let label: string
+        if (this.#resolution.kind === 'absolute') {
+            width = Math.max(1, Math.round(this.#resolution.width))
+            height = Math.max(1, Math.round(this.#resolution.height))
+            const fit = Math.min(viewWidth / width, viewHeight / height)
+            canvas.style.width = `${Math.max(1, Math.round(width * fit))}px`
+            canvas.style.height = `${Math.max(1, Math.round(height * fit))}px`
+            // `position: fixed; inset: 0` plus auto margins centres the
+            // letterboxed canvas in the viewport
+            canvas.style.margin = 'auto'
+            label = `${width}×${height}`
+        } else {
+            // 'custom' is turned into an absolute size by setResolution before
+            // it can reach here; fall back to native defensively
+            const scale =
+                this.#resolution.kind === 'scale' ? this.#resolution.scale : 1
+            width = Math.max(1, Math.round(viewWidth * dpr * scale))
+            height = Math.max(1, Math.round(viewHeight * dpr * scale))
+            canvas.style.width = ''
+            canvas.style.height = ''
+            canvas.style.margin = ''
+            label =
+                scale === 1
+                    ? `native ${width}×${height}`
+                    : `${scale}× → ${width}×${height}`
+        }
+        renderer.resize(width, height)
+        this.#renderSizeLabel = label
+        this.#ui.setResolution(this.#resolution, label)
+        this.#updateStatus()
+    }
+
+    /**
+     * Re-applies the resolution on every layout change. The editor passes
+     * `autoResize: false` to `initEngine`, so the engine's own observer (which
+     * would force CSS × devicePixelRatio and undo an absolute target) stays out
+     * of the way. Observing `document.body` rather than the canvas avoids a
+     * feedback loop: the canvas is fixed-position in both modes, so resizing it
+     * never changes the body's layout box.
+     */
+    #observeResolution() {
+        this.#resolutionObserver?.disconnect()
+        this.#resolutionObserver = new ResizeObserver(() =>
+            this.#applyResolution()
+        )
+        this.#resolutionObserver.observe(document.body)
+    }
+
     // ---------- decal painting ----------
 
     /** toggles viewport paint mode: clicks add a decal instead of selecting */
@@ -2119,7 +2254,7 @@ export class EditorApp {
                 this.scene.bindings.documentName
             } · nodes: ${
                 this.scene.bindings.nodeEntries().length
-            } · selection: ${selectionName}`
+            } · selection: ${selectionName} · render: ${this.#renderSizeLabel}`
         this.#ui.setStatus(message ?? base)
         this.#syncScenesPanel()
         if (transient) {

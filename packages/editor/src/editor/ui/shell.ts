@@ -6,6 +6,27 @@ import { PanelLayoutController, type PanelName } from './panels'
 
 export type TRenderPipelineMode = 'deferred' | 'albedo'
 
+/**
+ * A render-resolution choice. `scale` multiplies the viewport's CSS size by
+ * devicePixelRatio, so the canvas keeps filling the window and the aspect
+ * never changes; `absolute` fixes the backing store to an exact pixel size and
+ * letterboxes the canvas to match, which is what keeps picking correct (see
+ * EditorApp.#applyResolution). `custom` asks the user for a size.
+ */
+export type TResolutionChoice =
+    | { kind: 'scale'; scale: number }
+    | { kind: 'absolute'; width: number; height: number }
+    | { kind: 'custom' }
+
+export const RESOLUTION_SCALES = [0.25, 0.5, 1, 1.5, 2, 4]
+export const RESOLUTION_PRESETS: Array<[number, number]> = [
+    [1280, 720],
+    [1920, 1080],
+    [2560, 1440],
+    [3840, 2160],
+    [7680, 4320],
+]
+
 export interface EditorUi {
     setMode: (mode: TEditorMode) => void
     setStatus: (text: string) => void
@@ -23,6 +44,11 @@ export interface EditorUi {
     setPipelineMode: (mode: TRenderPipelineMode) => void
     /** highlights the toolbar's decal-paint toggle */
     setPaintDecals: (active: boolean) => void
+    /**
+     * Records the active resolution choice (for the dropdown's checkmarks) and
+     * the resulting backing-store size shown in the button's tooltip.
+     */
+    setResolution: (choice: TResolutionChoice, label: string) => void
 }
 
 export interface EditorUiHandlers {
@@ -46,6 +72,7 @@ export interface EditorUiHandlers {
     onToggleGizmoSpace: () => void
     onTogglePipeline: () => void
     onTogglePaintDecals: () => void
+    onResolutionChoice: (choice: TResolutionChoice) => void
     onStatus: (message: string) => void
 }
 
@@ -137,6 +164,40 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         audio: true,
         decals: true,
     }
+    let currentResolution: TResolutionChoice = { kind: 'scale', scale: 1 }
+    const isScale = (choice: TResolutionChoice, scale: number) =>
+        choice.kind === 'scale' && choice.scale === scale
+    const isAbsolute = (
+        choice: TResolutionChoice,
+        width: number,
+        height: number
+    ) =>
+        choice.kind === 'absolute' &&
+        choice.width === width &&
+        choice.height === height
+    const resolutionEntries = (): DropdownEntry[] => [
+        ...RESOLUTION_SCALES.map((scale): DropdownEntry => ({
+            label: scale === 1 ? 'Native (1×)' : `${scale}× viewport`,
+            checked: () => isScale(currentResolution, scale),
+            action: () => handlers.onResolutionChoice({ kind: 'scale', scale }),
+        })),
+        'separator',
+        ...RESOLUTION_PRESETS.map(([width, height]): DropdownEntry => ({
+            label: `${width}×${height}`,
+            checked: () => isAbsolute(currentResolution, width, height),
+            action: () =>
+                handlers.onResolutionChoice({
+                    kind: 'absolute',
+                    width,
+                    height,
+                }),
+        })),
+        'separator',
+        {
+            label: 'Custom…',
+            action: () => handlers.onResolutionChoice({ kind: 'custom' }),
+        },
+    ]
     let activeMenu: HTMLElement | undefined
     let activeAnchor: HTMLElement | undefined
 
@@ -324,11 +385,18 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         handlers.onTogglePaintDecals
     )
     decalPaintButton.dataset['decalPaintToggle'] = 'true'
+    const resolutionButton = iconButton(
+        'resolution',
+        'Render resolution: native',
+        () => openDropdown(resolutionButton, resolutionEntries())
+    )
+    resolutionButton.dataset['resolutionMenu'] = 'true'
     tools.append(
         el('div', undefined, 'ed-sep'),
         spaceButton,
         pipelineButton,
         decalPaintButton,
+        resolutionButton,
         el('div', undefined, 'ed-sep')
     )
 
@@ -414,6 +482,13 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
                 : 'Paint decals: off — turn on, then click a surface to add one'
             decalPaintButton.setAttribute('aria-label', decalPaintButton.title)
             decalPaintButton.dataset['active'] = String(active)
+        },
+        setResolution(choice, label) {
+            currentResolution = choice
+            resolutionButton.title = `Render resolution: ${label} — click to change`
+            resolutionButton.setAttribute('aria-label', resolutionButton.title)
+            // highlight whenever we are off the native viewport size
+            resolutionButton.dataset['active'] = String(!isScale(choice, 1))
         },
     }
 }

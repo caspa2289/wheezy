@@ -16,6 +16,7 @@ export type EditorIcon =
     | 'audio'
     | 'image'
     | 'decal'
+    | 'resolution'
     | 'transform'
     | 'camera'
     | 'light'
@@ -45,6 +46,9 @@ const paths: Record<EditorIcon, string> = {
     image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 4 4 3-3 4 4"/>',
     // a patch projected onto a surface — the decal's whole idea in one glyph
     decal: '<path d="m3 16 9 4 9-4-9-4z"/><ellipse cx="12" cy="13" rx="3.2" ry="1.5"/><path d="M12 3v6" stroke-dasharray="2 2"/>',
+    // a frame inside a screen — the render target size
+    resolution:
+        '<rect x="2" y="4" width="20" height="13" rx="2"/><rect x="6.5" y="7.5" width="11" height="6"/><path d="M9 21h6"/>',
     transform: '<path d="M5 3v16M3 5h4M3 19h4M19 5v16M15 5h4M15 19h4M8 12h8"/>',
     camera: '<path d="m15 10 5-3v10l-5-3z"/><rect x="3" y="5" width="12" height="14" rx="2"/>',
     light: '<path d="M9 18h6M10 22h4M8.5 14.5a6 6 0 1 1 7 0L15 18H9z"/><path d="M12 2V0M4.9 4.9 3.5 3.5M19.1 4.9l1.4-1.4M2 12H0M24 12h-2"/>',

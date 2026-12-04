@@ -25,6 +25,27 @@ const DEG_TO_RAD = Math.PI / 180
  * every frame — so a decal on a moving, simulated or animated object rides
  * along with no CPU reprojection. The projection axis is the direction OUT of
  * the receiving surface (a raycast hit normal, not the ray direction).
+ *
+ * @example
+ * ```ts
+ * const material = await scene.decals.createMaterial({
+ *     baseColor: 'assets/hole.png',
+ *     normal: 'assets/hole-n.png',
+ * })
+ * // one call: raycast, convert to node-local, attach to what was hit
+ * scene.decals.spawnAt(origin, direction, { material, size: vec3.create(0.3, 0.3, 0.5) })
+ * // or place it yourself, in the node's own frame
+ * new Decal(wall, scene.decals, {
+ *     material,
+ *     position: vec3.create(0, 1.2, 0.5),
+ *     normal: vec3.create(0, 0, 1),
+ *     size: vec3.create(0.3, 0.3, 0.5),
+ *     lifetime: 10,
+ * })
+ * ```
+ *
+ * @see IDecalProps for every option and the local-units caveat
+ * @see IDecalSystem for the deferred-pipeline requirement and material reuse
  */
 export class Decal extends Component<EntityTypes.decal> implements IDecal {
     material: IDecalMaterial

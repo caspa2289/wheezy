@@ -3,9 +3,24 @@ import { DEFAULT_DEPTH_FORMAT, DEFAULT_SWAP_CHAIN_FORMAT } from './constants'
 
 /**
  * GPU adapter/device and the canvas context: everything about *where*
- * rendering happens. The canvas is sized once at init — there is no resize
- * support, so the G-buffer, cluster grid and skybox all share this fixed
- * size for the renderer's lifetime.
+ * rendering happens.
+ *
+ * The canvas is sized once here at init (to `document.body` × devicePixelRatio)
+ * and is owned by `Renderer.resize(width, height)` afterwards — that rewrites
+ * `canvas.width/height` and recreates every viewport-sized target and bind
+ * group, the light cluster grid and the frame plan to match, so the G-buffer is
+ * never stale against the canvas.
+ *
+ * There is **no resolution-scale or supersampling setting**: render resolution
+ * IS the canvas backing-store size, and each side is capped by the adapter's
+ * `maxTextureDimension2D` (8192 by default — no higher limit is requested
+ * below, only the optional `timestamp-query` feature). At 8K the seven
+ * viewport-sized targets total ~40 bytes/pixel, i.e. ~1.3 GB before the
+ * swapchain.
+ *
+ * The swapchain is configured with `RENDER_ATTACHMENT` only, so the presented
+ * image cannot be copied back (screenshot / offline capture) without adding
+ * `COPY_SRC` here.
  */
 export class RendererContext {
     adapter!: GPUAdapter

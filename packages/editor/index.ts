@@ -6,7 +6,10 @@ const canvas = document.getElementById('webgpu-canvas') as HTMLCanvasElement
 const run = async () => {
     await initEngine({
         canvas,
-        autoResize: true,
+        // the editor drives resizing itself: EditorApp applies the user's
+        // render-resolution choice on every layout change, which the engine's
+        // own CSS×devicePixelRatio observer would otherwise overwrite
+        autoResize: false,
         pipeline: createAlbedoPipeline(),
     })
 
