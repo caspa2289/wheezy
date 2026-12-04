@@ -15,11 +15,14 @@ export interface EditorUi {
         lights: boolean,
         colliders: boolean,
         cameras: boolean,
-        audio: boolean
+        audio: boolean,
+        decals: boolean
     ) => void
     setTool: (tool: TTransformTool) => void
     setGizmoSpace: (space: TGizmoSpace) => void
     setPipelineMode: (mode: TRenderPipelineMode) => void
+    /** highlights the toolbar's decal-paint toggle */
+    setPaintDecals: (active: boolean) => void
 }
 
 export interface EditorUiHandlers {
@@ -30,6 +33,7 @@ export interface EditorUiHandlers {
     onImportModel: () => void
     onImportScript: () => void
     onImportAudio: () => void
+    onImportImage: () => void
     onNewScript: () => void
     onUndo: () => void
     onRedo: () => void
@@ -38,8 +42,10 @@ export interface EditorUiHandlers {
     onToggleColliderGizmos: () => void
     onToggleCameraGizmos: () => void
     onToggleAudioGizmos: () => void
+    onToggleDecalGizmos: () => void
     onToggleGizmoSpace: () => void
     onTogglePipeline: () => void
+    onTogglePaintDecals: () => void
     onStatus: (message: string) => void
 }
 
@@ -129,6 +135,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         colliders: false,
         cameras: true,
         audio: true,
+        decals: true,
     }
     let activeMenu: HTMLElement | undefined
     let activeAnchor: HTMLElement | undefined
@@ -222,6 +229,7 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
             { label: 'Import model…', action: handlers.onImportModel },
             { label: 'Import TS script…', action: handlers.onImportScript },
             { label: 'Import audio…', action: handlers.onImportAudio },
+            { label: 'Import image…', action: handlers.onImportImage },
             { label: 'New script…', action: handlers.onNewScript },
         ])
     })
@@ -269,6 +277,12 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
                 action: handlers.onToggleAudioGizmos,
                 keepOpen: true,
             },
+            {
+                label: 'Decal gizmos',
+                checked: () => gizmoState.decals,
+                action: handlers.onToggleDecalGizmos,
+                keepOpen: true,
+            },
             'separator',
             { label: 'Reset panel layout', action: resetPanels },
         ])
@@ -304,10 +318,17 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
         handlers.onTogglePipeline
     )
     pipelineButton.dataset['pipelineToggle'] = 'true'
+    const decalPaintButton = iconButton(
+        'decal',
+        'Paint decals: off — turn on, then click a surface to add one',
+        handlers.onTogglePaintDecals
+    )
+    decalPaintButton.dataset['decalPaintToggle'] = 'true'
     tools.append(
         el('div', undefined, 'ed-sep'),
         spaceButton,
         pipelineButton,
+        decalPaintButton,
         el('div', undefined, 'ed-sep')
     )
 
@@ -361,11 +382,12 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
             undoState = [canUndo, canRedo]
             applyUndoState()
         },
-        setGizmoToggles(lights, colliders, cameras, audio) {
+        setGizmoToggles(lights, colliders, cameras, audio, decals) {
             gizmoState.lights = lights
             gizmoState.colliders = colliders
             gizmoState.cameras = cameras
             gizmoState.audio = audio
+            gizmoState.decals = decals
         },
         setTool(activeTool) {
             for (const [tool, btn] of toolButtons) {
@@ -385,6 +407,13 @@ export function buildEditorUi(handlers: EditorUiHandlers): EditorUi {
                 : 'Pipeline: full lighting — click for albedo'
             pipelineButton.setAttribute('aria-label', pipelineButton.title)
             pipelineButton.dataset['active'] = String(albedo)
+        },
+        setPaintDecals(active) {
+            decalPaintButton.title = active
+                ? 'Paint decals: ON — click a surface to add one (click again to stop)'
+                : 'Paint decals: off — turn on, then click a surface to add one'
+            decalPaintButton.setAttribute('aria-label', decalPaintButton.title)
+            decalPaintButton.dataset['active'] = String(active)
         },
     }
 }

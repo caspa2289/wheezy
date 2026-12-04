@@ -12,10 +12,13 @@ import {
 import { vec3, vec4, type Vec3 } from 'wgpu-matrix'
 import {
     type DocumentBindings,
+    DECAL_TEXTURE_CHANNELS,
     type IAnimatorComponentJson,
     type IColliderComponentJson,
+    type IDecalComponentJson,
     type TColliderShapeJson,
     type TComponentJson,
+    type TDecalTextureChannel,
     type TSkyboxFace,
     type TSkyboxJson,
 } from '../../runtime'
@@ -25,14 +28,36 @@ import { SCENE_SELECTION } from './hierarchy'
 import { icon, type EditorIcon } from './icons'
 import { positionMenu } from './menu'
 
+const isDecalChannel = (key: string): key is TDecalTextureChannel =>
+    (DECAL_TEXTURE_CHANNELS as readonly string[]).includes(key)
+
+/**
+ * Document defaults for a newly added decal: a 0.5 × 0.5 box 0.2 deep facing
+ * the node's local +Z, so it is immediately visible on the node and its maps
+ * can be assigned in the inspector afterwards. Shared with the viewport paint
+ * tool, which overrides position/normal/roll from the surface it hit.
+ */
+export function defaultDecalJson(baseColor?: string): IDecalComponentJson {
+    return {
+        type: 'decal',
+        material: baseColor ? { baseColor } : {},
+        position: [0, 0, 0],
+        normal: [0, 0, 1],
+        roll: 0,
+        size: [0.5, 0.5, 0.2],
+        opacity: 1,
+        angleFade: 75,
+    }
+}
+
 /**
  * Inspector panel: property grids generated from the engine's
  * `describe(): IPropertySchema[]` introspection (A8) — the panel never
  * touches component fields directly, so any component that describes itself
  * becomes editable for free. Cards: node header (name + delete), Transform
  * (T/R/S vec3 rows), then one card per present component (camera, lights,
- * audio, rigid body, colliders, animator, character controller), plus an
- * scripts, plus an "Add Component" menu for the supported set.
+ * audio, rigid body, colliders, decals, animator, character controller), plus
+ * an scripts, plus an "Add Component" menu for the supported set.
  */
 
 export interface IInspectorHandlers {
@@ -52,6 +77,13 @@ export interface IInspectorHandlers {
     setAudioAsset: (
         nodeId: string,
         sourceIndex: number,
+        assetId: string | null
+    ) => void
+    /** swaps one image asset on a decal's material channel */
+    setDecalAsset: (
+        nodeId: string,
+        decalIndex: number,
+        channel: TDecalTextureChannel,
         assetId: string | null
     ) => void
     setSkybox: (skybox: TSkyboxJson | null) => Promise<void>
@@ -349,6 +381,67 @@ export class InspectorPanel {
                         }),
                     undefined,
                     'collider'
+                )
+            )
+        })
+
+        // decals: one card each (a node may carry any number), with an image
+        // asset picker per texture channel on top of the component's own
+        // numeric schemas — the live material holds GPU textures, so the
+        // asset ids come from the bindings
+        const decals = gameObject.getComponents(EntityTypes.decal)
+        const imageAssetIds = [...bindings.assets.entries()]
+            .filter(([, asset]) => asset.kind === 'image')
+            .map(([assetId]) => assetId)
+        decals.forEach((decal, decalIndex) => {
+            const refs = bindings.decalAssetsOf(decal.id) ?? {}
+            const title =
+                decals.length > 1 ? `Decal ${decalIndex + 1}` : 'Decal'
+            const channelSchema = (
+                channel: TDecalTextureChannel,
+                label: string
+            ): IPropertySchema => ({
+                key: channel,
+                label,
+                kind: 'select',
+                options: ['', ...imageAssetIds],
+                get: () => refs[channel] ?? null,
+            })
+            this.#container.append(
+                this.#buildCard(
+                    nodeId,
+                    title,
+                    [
+                        channelSchema('baseColor', 'Base Color'),
+                        channelSchema('normal', 'Normal Map'),
+                        channelSchema('metallicRoughness', 'Rough/Metal'),
+                        channelSchema('emission', 'Emission'),
+                        ...decal.describe(),
+                    ],
+                    (schema, value) => {
+                        if (isDecalChannel(schema.key)) {
+                            this.#handlers.setDecalAsset(
+                                nodeId,
+                                decalIndex,
+                                schema.key,
+                                value ? String(value) : null
+                            )
+                        } else {
+                            this.#handlers.setProperty(
+                                nodeId,
+                                title,
+                                schema,
+                                value
+                            )
+                        }
+                    },
+                    () =>
+                        this.#handlers.removeComponent(nodeId, {
+                            kind: 'decal',
+                            index: decalIndex,
+                        }),
+                    undefined,
+                    'decal'
                 )
             )
         })
@@ -1422,6 +1515,16 @@ export class InspectorPanel {
             },
             hasBody
         )
+        menu.append(el('hr'))
+        // a decal with no image is a plain white patch — visible immediately,
+        // and its texture slots are assignable in the card afterwards
+        item('Decal', defaultDecalJson())
+        const imageAssets = [...bindings.assets.entries()].filter(
+            ([, asset]) => asset.kind === 'image'
+        )
+        for (const [assetId] of imageAssets) {
+            item(`Decal: ${assetId}`, defaultDecalJson(assetId))
+        }
         menu.append(el('hr'))
         item('Point Light', {
             type: 'pointLight',

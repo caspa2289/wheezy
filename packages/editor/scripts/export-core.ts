@@ -224,7 +224,11 @@ export async function exportProject(
         for (const asset of Object.values(document.assets ?? {})) {
             if (asset.kind === 'script') {
                 scriptPaths.add(asset.path)
-            } else if (asset.kind === 'glb' || asset.kind === 'audio') {
+            } else if (
+                asset.kind === 'glb' ||
+                asset.kind === 'audio' ||
+                asset.kind === 'image'
+            ) {
                 if (copiedAssets.has(asset.path)) continue
                 copiedAssets.add(asset.path)
                 await write(

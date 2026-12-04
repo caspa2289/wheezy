@@ -41,6 +41,18 @@ export const GIZMO_PICK_LAYERS = {
     filter: PhysicsLayer.GIZMO,
 }
 
+/**
+ * The inverse of the two tooling layers: every gameplay collider, none of the
+ * editor's own proxies. Decal painting raycasts this first because real
+ * colliders return the true surface normal (a sphere's, a capsule's), while
+ * pick proxies are always boxes — then falls back to proxies for nodes that
+ * have no collider of their own.
+ */
+export const GAME_PICK_LAYERS = {
+    membership: PhysicsLayer.ALL,
+    filter: PhysicsLayer.ALL & ~PhysicsLayer.EDITOR & ~PhysicsLayer.GIZMO,
+}
+
 /** half-size of the icon box for meshless nodes (lights, cameras, empties) */
 const ICON_HALF = 0.125
 /** proxies never degenerate below this half-extent per axis */

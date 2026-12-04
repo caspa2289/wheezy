@@ -13,9 +13,13 @@ import {
     NODE_NORMAL_MATRICES_BUFFER_SIZE,
     NODE_NORMAL_MATRIX_SIZE,
 } from './constants'
+import {
+    createFrustumPlanes,
+    extractFrustumPlanes,
+    sphereInFrustum,
+} from './frustum'
 
 const IDENTITY_MATRIX = mat4.identity()
-const createPlanes = () => Array.from({ length: 6 }, () => new Float32Array(4))
 
 /**
  * Scene-graph walk: computes each node's world matrix into the shared
@@ -55,8 +59,8 @@ export class SceneTraversal {
     #normalNodeCount = 0
     #scene!: IScene
     #matrixPool: Mat4[] = []
-    #cameraPlanes = createPlanes()
-    #shadowPlanes = createPlanes()
+    #cameraPlanes = createFrustumPlanes()
+    #shadowPlanes = createFrustumPlanes()
     #scratchBoundsCenter = vec3.create()
     #scratchNormalMatrix = mat4.create()
     #batchMap = new Map<string, DrawBatch>()
@@ -282,38 +286,11 @@ export class SceneTraversal {
     }
 
     #setFrustum(matrix: Mat4, planes: Float32Array[]) {
-        for (let i = 0; i < 6; i++) {
-            const column = i >> 1
-            const sign = i % 2 === 0 ? 1 : -1
-            const plane = planes[i]!
-            plane[0] = matrix[3]! + sign * matrix[column]!
-            plane[1] = matrix[7]! + sign * matrix[4 + column]!
-            plane[2] = matrix[11]! + sign * matrix[8 + column]!
-            plane[3] = matrix[15]! + sign * matrix[12 + column]!
-            const inverseLength =
-                1 / Math.max(1e-8, Math.hypot(plane[0]!, plane[1]!, plane[2]!))
-            plane[0]! *= inverseLength
-            plane[1]! *= inverseLength
-            plane[2]! *= inverseLength
-            plane[3]! *= inverseLength
-        }
+        extractFrustumPlanes(matrix, planes)
     }
 
     #visible(planes: Float32Array[], center: Vec3, radius: number): boolean {
-        if (!Number.isFinite(radius)) {
-            return true
-        }
-        for (const plane of planes) {
-            const distance =
-                plane[0]! * center[0]! +
-                plane[1]! * center[1]! +
-                plane[2]! * center[2]! +
-                plane[3]!
-            if (distance < -radius) {
-                return false
-            }
-        }
-        return true
+        return sphereInFrustum(planes, center, radius)
     }
 
     #updateBounds(mesh: IMesh, matrix: Mat4, nodeIndex: number) {

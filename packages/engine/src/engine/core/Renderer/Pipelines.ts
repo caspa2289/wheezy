@@ -4,6 +4,7 @@ import { HDR_TARGET_FORMAT } from './constants'
 import { type GeometryPipelineVariant, type GLTFAccessor } from '../../types'
 import shaderCode from '../../shaders/testShader.wgsl'
 import lightingShaderCode from '../../shaders/lighting.wgsl'
+import decalShaderCode from '../../shaders/decal.wgsl'
 import lightCullingShaderCode from '../../shaders/lightCulling.wgsl'
 import shadowShaderCode from '../../shaders/vertexShadow.wgsl'
 import skyboxShaderCode from '../../shaders/skybox.wgsl'
@@ -41,6 +42,27 @@ export interface AnimPipelineOptions {
 // dummy buffers (out-of-range vertex fetches read as zero).
 const DUMMY_JOINTS_FORMAT: GPUVertexFormat = 'uint8x4'
 const DUMMY_WEIGHTS_FORMAT: GPUVertexFormat = 'unorm8x4'
+
+// --- deferred decal blending (see shaders/decal.wgsl) ---
+// The decal shader premultiplies every channel by its mask and repeats the
+// mask in alpha, so `one / one-minus-src-alpha` is exactly
+// mix(receiver, decal, mask). Alpha writes are masked off on all four targets:
+// normal.a and the metallicRoughness alpha are reserved by the geometry pass.
+// GPUColorWrite.RED | GREEN | BLUE, inlined because a module-level reference to
+// a WebGPU global breaks `bun test` (this file is imported without a device).
+const DECAL_COLOR_WRITE_MASK = 0b0000_0111
+const DECAL_PREMULTIPLIED_BLEND: GPUBlendState = {
+    color: {
+        srcFactor: 'one',
+        dstFactor: 'one-minus-src-alpha',
+        operation: 'add',
+    },
+    alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
+}
+const DECAL_ADDITIVE_BLEND: GPUBlendState = {
+    color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+    alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
+}
 
 const skinVertexBuffers = (
     options: AnimPipelineOptions | undefined,
@@ -95,6 +117,7 @@ const animVariantKey = (options?: AnimPipelineOptions) => {
  */
 export class Pipelines {
     readonly lighting: GPURenderPipeline
+    readonly decal: GPURenderPipeline
     readonly post: GPURenderPipeline
     readonly present: GPURenderPipeline
     readonly presentLuma: GPURenderPipeline
@@ -130,6 +153,10 @@ export class Pipelines {
         const lightingShaderModule = device.createShaderModule({
             label: 'lighting shader',
             code: lightingShaderCode,
+        })
+        const decalShaderModule = device.createShaderModule({
+            label: 'decal shader',
+            code: decalShaderCode,
         })
         const postShaderModule = device.createShaderModule({
             label: 'post shader',
@@ -173,6 +200,59 @@ export class Pipelines {
             primitive: {
                 topology: 'triangle-list',
             },
+        })
+
+        this.decal = device.createRenderPipeline({
+            label: 'decal render pipeline',
+            layout: layouts.decalPipelineLayout,
+            vertex: {
+                module: decalShaderModule,
+                entryPoint: 'vertex_main',
+                // the unit box is generated from vertex_index — no buffers
+                buffers: [],
+            },
+            fragment: {
+                module: decalShaderModule,
+                entryPoint: 'fragment_main',
+                // premultiplied over the G-buffer: the shader outputs
+                // color × mask with the mask in alpha, so `one /
+                // one-minus-src-alpha` reproduces mix(receiver, decal, mask)
+                // per channel. Emission accumulates instead. The alpha of
+                // every target is masked out — the decal pass never touches
+                // the channels the geometry pass reserved.
+                targets: [
+                    {
+                        format: targets.swapChainFormat,
+                        writeMask: DECAL_COLOR_WRITE_MASK,
+                        blend: DECAL_PREMULTIPLIED_BLEND,
+                    },
+                    {
+                        format: 'rgba16float',
+                        writeMask: DECAL_COLOR_WRITE_MASK,
+                        blend: DECAL_PREMULTIPLIED_BLEND,
+                    },
+                    {
+                        format: targets.swapChainFormat,
+                        writeMask: DECAL_COLOR_WRITE_MASK,
+                        blend: DECAL_PREMULTIPLIED_BLEND,
+                    },
+                    {
+                        format: 'rgba16float',
+                        writeMask: DECAL_COLOR_WRITE_MASK,
+                        blend: DECAL_ADDITIVE_BLEND,
+                    },
+                ],
+            },
+            primitive: {
+                topology: 'triangle-list',
+                // back faces only: exactly one layer of the box rasterizes per
+                // pixel (both layers would double-blend), and a camera inside
+                // the decal volume still gets the decal
+                cullMode: 'front',
+            },
+            // no depthStencil: the decal pass SAMPLES the G-buffer depth (a
+            // texture cannot be attached and sampled in the same pass) and
+            // rejects out-of-box fragments in the shader instead
         })
 
         this.post = device.createRenderPipeline({

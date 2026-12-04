@@ -13,6 +13,7 @@ import { type ISamplerStorage } from '../SamplerStorage'
 import { type ITextureStorage } from '../TextureStorage'
 import { type IAnimationSystem } from '../animation'
 import { type IPhysicsSystem } from '../physics'
+import { type IDecalSystem } from '../Decal'
 import { type IScriptSystem } from '../scripting'
 import { type IAudioSystem } from '../audio'
 import type { Vec3 } from 'wgpu-matrix'
@@ -55,6 +56,8 @@ export interface IScene {
     animations: IAnimationSystem
     /** rigid-body physics director — stepped once per frame after the animations */
     physics: IPhysicsSystem
+    /** deferred decals attached to this scene's objects */
+    decals: IDecalSystem
     /** attached gameplay scripts — updated before animation and physics */
     scripts: IScriptSystem
     /** spatial audio director — synchronized after animation and physics */

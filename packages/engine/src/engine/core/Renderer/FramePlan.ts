@@ -11,7 +11,14 @@ import { type StagingBuffers } from './StagingBuffers'
 import { VIEW_PARAMS_BUFFER_SIZE } from './constants'
 
 export type TPassKind =
-    'geometry' | 'shadow' | 'culling' | 'lighting' | 'skybox' | 'post' | 'fxaa'
+    | 'geometry'
+    | 'decal'
+    | 'shadow'
+    | 'culling'
+    | 'lighting'
+    | 'skybox'
+    | 'post'
+    | 'fxaa'
 
 type PassDescriptor = GPURenderPassDescriptor | GPUComputePassDescriptor
 
@@ -30,6 +37,7 @@ export class FramePlan {
 
     geometryPassDescriptor!: GPURenderPassDescriptor
     unlitGeometryPassDescriptor!: GPURenderPassDescriptor
+    decalPassDescriptor!: GPURenderPassDescriptor
     shadowPassDescriptor!: GPURenderPassDescriptor
     cullingPassDescriptor!: GPUComputePassDescriptor
     lightingPassDescriptor!: GPURenderPassDescriptor
@@ -122,6 +130,8 @@ export class FramePlan {
                 return this.#pipeline.geometryVariant === 'unlit'
                     ? this.unlitGeometryPassDescriptor
                     : this.geometryPassDescriptor
+            case 'decal':
+                return this.decalPassDescriptor
             case 'shadow':
                 return this.shadowPassDescriptor
             case 'culling':
@@ -230,6 +240,24 @@ export class FramePlan {
             },
         }
 
+        // Decals blend over the finished G-buffer, so every target loads what
+        // the geometry pass stored. There is deliberately NO depth attachment:
+        // the decal pass samples the depth texture to reconstruct world
+        // positions, and a texture cannot be attached and sampled in one pass.
+        this.decalPassDescriptor = {
+            label: 'decal pass descriptor',
+            colorAttachments: [
+                { view: targets.albedo, loadOp: 'load', storeOp: 'store' },
+                { view: targets.normal, loadOp: 'load', storeOp: 'store' },
+                {
+                    view: targets.metallicRoughness,
+                    loadOp: 'load',
+                    storeOp: 'store',
+                },
+                { view: targets.emission, loadOp: 'load', storeOp: 'store' },
+            ],
+        }
+
         this.shadowPassDescriptor = {
             label: 'shadow pass descriptor',
             colorAttachments: [],
@@ -287,8 +315,16 @@ export class FramePlan {
         this.#assignTimestamps(this.#pipeline.resolve({}).stages)
     }
 
-    resolve(shadow: boolean, culling: boolean): readonly RenderStage[] {
-        const stages = this.#pipeline.resolve({ shadow, culling }).stages
+    resolve(
+        shadow: boolean,
+        culling: boolean,
+        decals = false
+    ): readonly RenderStage[] {
+        const stages = this.#pipeline.resolve({
+            shadow,
+            culling,
+            decals,
+        }).stages
         this.#assignTimestamps(stages)
         return stages
     }

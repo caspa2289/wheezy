@@ -4,6 +4,7 @@ import type {
     IAudioSourceComponentJson,
     ICameraComponentJson,
     IColliderComponentJson,
+    IDecalComponentJson,
     IDirectionalLightComponentJson,
     IDocumentNode,
     IModelComponentJson,
@@ -221,6 +222,8 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
     const nodeVars = new Map<string, string>()
     /** model-root variable per node id (animator components reference it) */
     const modelRootVars = new Map<string, string>()
+    /** emitted decal-material variable per canonical material JSON */
+    const decalMaterialVars = new Map<string, string>()
     /** the node currently being emitted (emitComponent resolves vars via it) */
     let currentNodeId = ''
 
@@ -460,6 +463,104 @@ export function generateApp(document: ISceneDocument): IGeneratedApp {
                 )
                 if (json.density !== undefined) {
                     nodeBody(`    density: ${num(json.density)},`)
+                }
+                nodeBody(`})`)
+                break
+            }
+            case 'decal': {
+                const json = component as IDecalComponentJson
+                engineImports.add('Decal')
+                useVec3()
+                // decals that share an identical material reuse one upload,
+                // exactly like the editor's material cache
+                const materialKey = JSON.stringify(json.material)
+                let materialVar = decalMaterialVars.get(materialKey)
+                if (!materialVar) {
+                    materialVar = name(
+                        `decal material ${decalMaterialVars.size + 1}`
+                    )
+                    decalMaterialVars.set(materialKey, materialVar)
+                    nodeBody(
+                        `const ${materialVar} = await scene.decals.createMaterial({`
+                    )
+                    for (const channel of [
+                        'baseColor',
+                        'normal',
+                        'metallicRoughness',
+                        'emission',
+                    ] as const) {
+                        const assetId = json.material[channel]
+                        if (!assetId) {
+                            continue
+                        }
+                        const asset = document.assets?.[assetId]
+                        if (!asset || asset.kind !== 'image') {
+                            nodeBody(
+                                `    // ${channel} references unknown image asset '${assetId}' — skipped`
+                            )
+                            continue
+                        }
+                        nodeBody(
+                            `    ${channel}: await createImageBitmap(await (await fetch('./static/${asset.path}')).blob()),`
+                        )
+                    }
+                    const factor = json.material.baseColorFactor
+                    if (factor) {
+                        nodeBody(
+                            `    baseColorFactor: new Float32Array([${factor.map(num).join(', ')}]),`
+                        )
+                    }
+                    if (json.material.emissiveFactor) {
+                        nodeBody(
+                            `    emissiveFactor: ${vec3Literal(json.material.emissiveFactor)},`
+                        )
+                    }
+                    if (json.material.metallic !== undefined) {
+                        nodeBody(
+                            `    metallic: ${num(json.material.metallic)},`
+                        )
+                    }
+                    if (json.material.roughness !== undefined) {
+                        nodeBody(
+                            `    roughness: ${num(json.material.roughness)},`
+                        )
+                    }
+                    if (json.material.occlusion !== undefined) {
+                        nodeBody(
+                            `    occlusion: ${num(json.material.occlusion)},`
+                        )
+                    }
+                    if (json.material.normalScale !== undefined) {
+                        nodeBody(
+                            `    normalScale: ${num(json.material.normalScale)},`
+                        )
+                    }
+                    if (json.material.affectsOrm) {
+                        nodeBody(`    affectsOrm: true,`)
+                    }
+                    nodeBody(`})`)
+                }
+                nodeBody(`new Decal(${varName}, scene.decals, {`)
+                nodeBody(`    material: ${materialVar},`)
+                nodeBody(`    position: ${vec3Literal(json.position)},`)
+                nodeBody(`    normal: ${vec3Literal(json.normal)},`)
+                // the document authors degrees, the engine takes radians
+                nodeBody(`    roll: ${num((json.roll * Math.PI) / 180)},`)
+                nodeBody(`    size: ${vec3Literal(json.size)},`)
+                if (json.opacity !== undefined) {
+                    nodeBody(`    opacity: ${num(json.opacity)},`)
+                }
+                if (json.lifetime !== undefined) {
+                    nodeBody(`    lifetime: ${num(json.lifetime)},`)
+                }
+                if (json.fadeTime !== undefined) {
+                    nodeBody(`    fadeTime: ${num(json.fadeTime)},`)
+                }
+                if (json.priority !== undefined) {
+                    nodeBody(`    priority: ${num(json.priority)},`)
+                }
+                if (json.angleFade !== undefined) {
+                    nodeBody(`    angleFade: ${num(json.angleFade)},`)
                 }
                 nodeBody(`})`)
                 break

@@ -1,7 +1,6 @@
 import { vec3, vec4, type Vec3 } from 'wgpu-matrix'
 import {
     GameObject,
-    type GLTFAccessor,
     type ICollider,
     type IGameObject,
     type IMaterial,
@@ -12,7 +11,8 @@ import {
     renderer,
     Transform,
 } from '@wheezy/engine'
-import { buildWireframe } from './wireframe'
+import { createSolidTexture, registerGizmoGeometry } from './gizmoGeometry'
+import { buildWireframe, type WireframeGeometry } from './wireframe'
 
 // marker look: shaded like any mesh (dim green albedo) plus a fraction of
 // the color as emission so gizmos stay visible in unlit corners — the
@@ -23,14 +23,6 @@ const CIRCLE_SEGMENTS = 32
 const ARC_SEGMENTS = 8
 /** stand-in marker for shapes without a gizmo mesh (convex hull, trimesh) */
 const FALLBACK_MARKER_RADIUS = 0.06
-
-interface MeshAccessors {
-    positions: GLTFAccessor
-    indices: GLTFAccessor
-    normals: GLTFAccessor
-    uvs: GLTFAccessor
-    tangents: GLTFAccessor
-}
 
 interface GizmoPart {
     marker: IGameObject
@@ -92,7 +84,11 @@ export class PhysicsGizmo {
 
     static #create(scene: IScene, collider: ICollider): GizmoPart {
         const geometry = buildGizmoGeometry(collider)
-        const accessors = registerGeometry(scene, collider.id, geometry)
+        const accessors = registerGizmoGeometry(
+            scene,
+            `wheezy-collider-gizmo-${collider.id}`,
+            geometry
+        )
         const material = (this.#material ??= this.#createMaterial(
             renderer.device
         ))
@@ -161,17 +157,8 @@ export class PhysicsGizmo {
     }
 }
 
-interface GeneratedMesh {
-    positions: Float32Array
-    normals: Float32Array
-    tangents: Float32Array
-    uvs: Float32Array
-    indices: Uint16Array
-    vertexCount: number
-}
-
 /** exact-dimension WIREFRAME marker mesh for a collider's shape */
-export function buildGizmoGeometry(collider: ICollider): GeneratedMesh {
+export function buildGizmoGeometry(collider: ICollider): WireframeGeometry {
     const { shape } = collider
     const segments: Segment[] = []
     let extent: number
@@ -366,102 +353,4 @@ function octahedronSegments(segments: Segment[], radius: number) {
             seg(segments, from[0]!, from[1]!, from[2]!, to[0]!, to[1]!, to[2]!)
         }
     }
-}
-
-function registerGeometry(
-    scene: IScene,
-    colliderId: string,
-    mesh: GeneratedMesh
-): MeshAccessors {
-    const register = (
-        attribute: string,
-        data: Float32Array | Uint16Array,
-        byteStride: number,
-        elementType: GLTFAccessor['elementType'],
-        componentType: number,
-        count: number,
-        usage: GPUBufferUsageFlags
-    ): GLTFAccessor => {
-        const bufferId = `wheezy-collider-gizmo-${colliderId}-${attribute}`
-        // always overwrite: a reshape rebuild reuses the same ids and must
-        // upload the NEW geometry (the mesh reads the buffer on build)
-        scene.bufferStorage.buffers.set(bufferId, data.buffer as ArrayBuffer)
-        return {
-            byteStride,
-            count,
-            componentType,
-            elementType,
-            byteOffset: 0,
-            byteLength: data.byteLength,
-            bufferId,
-            usage,
-        }
-    }
-
-    return {
-        positions: register(
-            'positions',
-            mesh.positions,
-            12,
-            'float32x3',
-            5126,
-            mesh.vertexCount,
-            GPUBufferUsage.VERTEX
-        ),
-        normals: register(
-            'normals',
-            mesh.normals,
-            12,
-            'float32x3',
-            5126,
-            mesh.vertexCount,
-            GPUBufferUsage.VERTEX
-        ),
-        tangents: register(
-            'tangents',
-            mesh.tangents,
-            12,
-            'float32x3',
-            5126,
-            mesh.vertexCount,
-            GPUBufferUsage.VERTEX
-        ),
-        uvs: register(
-            'uvs',
-            mesh.uvs,
-            8,
-            'float32x2',
-            5126,
-            mesh.vertexCount,
-            GPUBufferUsage.VERTEX
-        ),
-        indices: register(
-            'indices',
-            mesh.indices,
-            2,
-            'uint16',
-            5123,
-            mesh.indices.length,
-            GPUBufferUsage.INDEX
-        ),
-    }
-}
-
-function createSolidTexture(device: GPUDevice, rgba: number[]): GPUTextureView {
-    const texture = device.createTexture({
-        label: 'collider gizmo texture',
-        size: [1, 1, 1],
-        format: 'rgba8unorm',
-        usage:
-            GPUTextureUsage.TEXTURE_BINDING |
-            GPUTextureUsage.COPY_DST |
-            GPUTextureUsage.RENDER_ATTACHMENT,
-    })
-    device.queue.writeTexture(
-        { texture },
-        new Uint8Array(rgba),
-        { bytesPerRow: 4 },
-        [1, 1, 1]
-    )
-    return texture.createView()
 }

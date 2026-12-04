@@ -22,6 +22,7 @@ export const PREFAB_FORMAT = 'wheezy-prefab/1'
 export const EDITOR_VERSION = '0.1.0'
 
 export type TVec3Json = [number, number, number]
+export type TVec4Json = [number, number, number, number]
 /** 16 numbers, column-major (wgpu-matrix mat4 layout) */
 export type TMatrixJson = number[]
 
@@ -64,12 +65,19 @@ export interface IAudioAssetJson {
     path: string
 }
 
+export interface IImageAssetJson {
+    kind: 'image'
+    /** project-relative image path (png/jpg/webp) */
+    path: string
+}
+
 export type TAssetJson =
     | IGlbAssetJson
     | ICubemapAssetJson
     | IClipAssetJson
     | IScriptAssetJson
     | IAudioAssetJson
+    | IImageAssetJson
 
 export type TSkyboxMode = 'color' | 'gradient' | 'cubemap'
 export type TSkyboxFace = 'px' | 'nx' | 'py' | 'ny' | 'pz' | 'nz'
@@ -194,6 +202,60 @@ export interface ICharacterControllerComponentJson {
     applyImpulsesToDynamicBodies?: boolean
 }
 
+/**
+ * A decal's PBR channel set. Every field is optional: a channel with no image
+ * asset is skipped entirely (the engine's channel mask), so a plain color decal
+ * leaves the receiver's roughness/metallic untouched unless `affectsOrm`.
+ */
+export interface IDecalMaterialJson {
+    /** ids of `image` entries in `assets` */
+    baseColor?: string
+    normal?: string
+    metallicRoughness?: string
+    emission?: string
+    baseColorFactor?: TVec4Json
+    emissiveFactor?: TVec3Json
+    metallic?: number
+    roughness?: number
+    occlusion?: number
+    normalScale?: number
+    affectsOrm?: boolean
+}
+
+/** the texture slots of a decal material, i.e. the keys that hold asset ids */
+export const DECAL_TEXTURE_CHANNELS = [
+    'baseColor',
+    'normal',
+    'metallicRoughness',
+    'emission',
+] as const
+export type TDecalTextureChannel = (typeof DECAL_TEXTURE_CHANNELS)[number]
+
+/**
+ * Projected material patch blended into the G-buffer of whatever its box
+ * overlaps. Position/normal/size are LOCAL to the node (the collider
+ * convention), so the decal rides along when the node moves; `roll` is degrees
+ * like every other authored angle.
+ */
+export interface IDecalComponentJson {
+    type: 'decal'
+    material: IDecalMaterialJson
+    position: TVec3Json
+    /** projection axis — out of the receiving surface */
+    normal: TVec3Json
+    /** rotation about `normal`, degrees */
+    roll: number
+    /** full box extents: width, height, projection depth */
+    size: TVec3Json
+    opacity?: number
+    /** seconds; absent = permanent */
+    lifetime?: number
+    fadeTime?: number
+    priority?: number
+    /** degrees */
+    angleFade?: number
+}
+
 export interface IScriptComponentJson {
     type: 'script'
     /** stable id used by runtime save states */
@@ -238,6 +300,7 @@ export type TComponentJson =
     | ICameraComponentJson
     | IRigidBodyComponentJson
     | IColliderComponentJson
+    | IDecalComponentJson
     | IAnimatorComponentJson
     | ICharacterControllerComponentJson
     | IScriptComponentJson

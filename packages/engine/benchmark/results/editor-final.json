@@ -3,6 +3,30 @@
         "loaded": true,
         "nodes": 5
     },
+    "pipeline": {
+        "initialVariant": "unlit",
+        "full": [
+            "geometry",
+            "decal",
+            "shadow",
+            "culling",
+            "lighting",
+            "skybox",
+            "tonemap",
+            "fxaa"
+        ],
+        "withoutFxaa": [
+            "geometry",
+            "decal",
+            "shadow",
+            "culling",
+            "lighting",
+            "skybox",
+            "tonemap"
+        ],
+        "restoredVariant": "unlit",
+        "label": "Pipeline: albedo — click for full lighting"
+    },
     "duplicateModels": 6,
     "skyboxChanges": true,
     "playEdit": true,

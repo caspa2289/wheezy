@@ -51,6 +51,15 @@ export function createDeferredPipeline(
     }
     const pipeline = new RenderPipeline([
         makeStage('geometry', [], GBUFFER_READS),
+        // deferred decals rewrite the G-buffer the geometry pass produced, so
+        // lighting/shadows/IBL pick them up automatically. Filtered out for
+        // scenes without decals — the stage then costs nothing at all.
+        makeStage(
+            'decal',
+            GBUFFER_READS,
+            GBUFFER_READS,
+            (frame) => frame.decals === true
+        ),
         makeStage(
             'shadow',
             [],

@@ -8,6 +8,7 @@ import {
 import { vec3 } from 'wgpu-matrix'
 import { DocumentBindings } from '../runtime'
 import { LightGizmo, PhysicsGizmo } from '../runtime/gizmos'
+import { DecalGizmo } from '../runtime/gizmos/DecalGizmo'
 import { CameraGizmo } from './gizmos/CameraGizmo'
 import { AudioSourceGizmo } from './gizmos/AudioSourceGizmo'
 import { EditorCameraRig } from './EditorCameraRig'
@@ -38,6 +39,7 @@ export class EditorScene extends Scene {
     showColliderGizmos = false
     showCameraGizmos = true
     showAudioGizmos = true
+    showDecalGizmos = true
     /** per-frame editor hook (transform-gizmo sync), set by EditorApp */
     onEditorFrame?: (dt: number) => void
 
@@ -74,6 +76,7 @@ export class EditorScene extends Scene {
             (scene) => LightGizmo.sync(scene, this.showLightGizmos),
             (scene) => PhysicsGizmo.sync(scene, this.showColliderGizmos),
             (scene) => AudioSourceGizmo.sync(scene, this.showAudioGizmos),
+            (scene) => DecalGizmo.sync(scene, this.showDecalGizmos),
             (scene) =>
                 CameraGizmo.sync(
                     scene,
@@ -91,6 +94,8 @@ export class EditorScene extends Scene {
         this.animations.enabled = false
         this.scripts.enabled = false
         this.audio.enabled = false
+        // authored decals must not expire while being edited
+        this.decals.enabled = false
     }
 
     override onRender(dt: number) {

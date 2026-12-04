@@ -114,6 +114,9 @@ export class Engine implements IEngine {
         const afterPhysics = performance.now()
         Profiler.sample('physics', afterPhysics - afterAnimation)
 
+        // decal lifetimes advance after the poses that may move their receivers
+        scene.decals.update(dtSeconds)
+
         scene.audio.update()
         Profiler.sample('audio', performance.now() - afterPhysics)
         this.#renderer.render(scene)

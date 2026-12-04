@@ -5,6 +5,7 @@ export enum EntityTypes {
     transform = 'transform',
     collider = 'collider',
     rigidBody = 'rigidBody',
+    decal = 'decal',
     light = 'light',
     animator = 'animator',
     script = 'script',

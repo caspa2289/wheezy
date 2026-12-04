@@ -4,6 +4,7 @@ import { type EntityType, type IEntity, EntityTypes } from '../Entity'
 import { type IGameObject } from '../GameObject'
 import { type IMesh } from '../Mesh'
 import { type ICollider, type IRigidBody } from '../physics'
+import { type IDecal } from '../Decal'
 import { type IScriptComponent } from '../scripting'
 import { type ITransform } from '../Transform'
 import { type IAudioListener, type IAudioSource } from '../audio'
@@ -66,6 +67,7 @@ export interface IComponentTypeMap {
     [EntityTypes.animator]: IAnimator
     [EntityTypes.rigidBody]: IRigidBody
     [EntityTypes.collider]: ICollider
+    [EntityTypes.decal]: IDecal
     [EntityTypes.script]: IScriptComponent
     [EntityTypes.audioListener]: IAudioListener
     [EntityTypes.audioSource]: IAudioSource

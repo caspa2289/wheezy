@@ -14,6 +14,8 @@ export type EditorIcon =
     | 'script'
     | 'prefab'
     | 'audio'
+    | 'image'
+    | 'decal'
     | 'transform'
     | 'camera'
     | 'light'
@@ -40,6 +42,9 @@ const paths: Record<EditorIcon, string> = {
     script: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 12l-2 2 2 2M15 12l2 2-2 2M13 11l-2 8"/>',
     prefab: '<path d="m12 2 8 4.5v9L12 20l-8-4.5v-9z"/><path d="m4 6.5 8 4.5 8-4.5M12 11v9"/><path d="M17 3v5M14.5 5.5h5"/>',
     audio: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 4 4 3-3 4 4"/>',
+    // a patch projected onto a surface — the decal's whole idea in one glyph
+    decal: '<path d="m3 16 9 4 9-4-9-4z"/><ellipse cx="12" cy="13" rx="3.2" ry="1.5"/><path d="M12 3v6" stroke-dasharray="2 2"/>',
     transform: '<path d="M5 3v16M3 5h4M3 19h4M19 5v16M15 5h4M15 19h4M8 12h8"/>',
     camera: '<path d="m15 10 5-3v10l-5-3z"/><rect x="3" y="5" width="12" height="14" rx="2"/>',
     light: '<path d="M9 18h6M10 22h4M8.5 14.5a6 6 0 1 1 7 0L15 18H9z"/><path d="M12 2V0M4.9 4.9 3.5 3.5M19.1 4.9l1.4-1.4M2 12H0M24 12h-2"/>',

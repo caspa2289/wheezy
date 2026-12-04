@@ -4,8 +4,14 @@ import { showContextMenu } from './menu'
 
 export const ASSET_DRAG_MIME = 'application/x-wheezy-asset'
 
+/** every project-asset extension the panel recognizes, for name trimming */
+const ASSET_EXTENSION =
+    /\.(glb|gltf|ts|wav|mp3|ogg|flac|m4a|aac|png|jpe?g|webp)$/i
+/** decal texture files, listed from the same `/__assets` route as models */
+const IMAGE_EXTENSION = /\.(png|jpe?g|webp)$/i
+
 export interface IAssetDragData {
-    kind: 'model' | 'script' | 'prefab' | 'audio'
+    kind: 'model' | 'script' | 'prefab' | 'audio' | 'image'
     assetId?: string
     path: string
 }
@@ -14,7 +20,7 @@ export interface IAssetsHandlers {
     registerAsset: (
         assetId: string,
         path: string,
-        kind: 'glb' | 'script' | 'audio'
+        kind: 'glb' | 'script' | 'audio' | 'image'
     ) => void
     openScript: (assetId: string) => void
     onChanged: (message: string) => void
@@ -53,7 +59,7 @@ function assetName(asset: IAssetDragData): string {
     if (asset.kind === 'prefab') {
         return name.replace(/\.wheezy\.prefab\.json$/i, '')
     }
-    return name.replace(/\.(glb|gltf|ts|wav|mp3|ogg|flac|m4a|aac)$/i, '')
+    return name.replace(ASSET_EXTENSION, '')
 }
 
 export function readAssetDrag(
@@ -70,7 +76,8 @@ export function readAssetDrag(
             (value.kind === 'model' ||
                 value.kind === 'script' ||
                 value.kind === 'prefab' ||
-                value.kind === 'audio') &&
+                value.kind === 'audio' ||
+                value.kind === 'image') &&
             typeof value.path === 'string'
         ) {
             return {
@@ -137,6 +144,10 @@ export class AssetsPanel {
         this.#importFile('.wav,.mp3,.ogg,.flac,.m4a,.aac', 'assets')
     }
 
+    importImage() {
+        this.#importFile('.png,.jpg,.jpeg,.webp', 'assets')
+    }
+
     newScript() {
         this.#showScriptDialog()
     }
@@ -157,20 +168,12 @@ export class AssetsPanel {
         const root = emptyFolder()
         const registered = new Map<string, IAssetEntry>()
         for (const [assetId, asset] of this.#bindings.assets) {
-            if (
-                asset.kind !== 'glb' &&
-                asset.kind !== 'script' &&
-                asset.kind !== 'audio'
-            ) {
+            // clip and cubemap assets have no panel representation of their own
+            if (asset.kind === 'clip' || asset.kind === 'cubemap') {
                 continue
             }
             registered.set(asset.path, {
-                kind:
-                    asset.kind === 'glb'
-                        ? 'model'
-                        : asset.kind === 'script'
-                          ? 'script'
-                          : 'audio',
+                kind: asset.kind === 'glb' ? 'model' : asset.kind,
                 assetId,
                 path: asset.path,
                 registered: true,
@@ -198,10 +201,7 @@ export class AssetsPanel {
                     assetId:
                         kind === 'prefab'
                             ? undefined
-                            : file.replace(
-                                  /\.(glb|gltf|ts|wav|mp3|ogg|flac|m4a|aac)$/i,
-                                  ''
-                              ),
+                            : file.replace(ASSET_EXTENSION, ''),
                     path,
                     registered: false,
                 })
@@ -214,6 +214,7 @@ export class AssetsPanel {
             'audio',
             /\.(wav|mp3|ogg|flac|m4a|aac)$/i
         )
+        addFiles(this.#modelFiles, 'assets', 'image', IMAGE_EXTENSION)
         addFiles(this.#scriptFiles, 'scripts', 'script', /\.ts$/i)
         addFiles(
             this.#prefabFiles,

@@ -150,7 +150,7 @@ try {
         pipeline.exceptionDetails ||
         pipeline.result.value.initialVariant !== 'unlit' ||
         pipeline.result.value.full.join(',') !==
-            'geometry,shadow,culling,lighting,skybox,tonemap,fxaa' ||
+            'geometry,decal,shadow,culling,lighting,skybox,tonemap,fxaa' ||
         pipeline.result.value.withoutFxaa.includes('fxaa') ||
         pipeline.result.value.restoredVariant !== 'unlit' ||
         !pipeline.result.value.label.includes('albedo')
@@ -174,6 +174,141 @@ try {
     })()`)
     if (duplicate.result.value !== 6)
         throw new Error(`Duplicate model failed: ${JSON.stringify(duplicate)}`)
+
+    // decals: material upload from a bitmap, viewport paint onto a document
+    // node, the deferred decal pass actually drawing it, document round-trip
+    // and undo. The editor defaults to the unlit/albedo pipeline, which has no
+    // decal stage, so this switches to full lighting first.
+    const decals = await evaluate(`(async () => {
+        const editor = globalThis.__wheezyEditor
+        const scene = editor.scene
+        const renderer = WheezyEngine.renderer
+        const toggle = document.querySelector('[data-pipeline-toggle]')
+        const wasUnlit = renderer.pipeline.geometryVariant === 'unlit'
+        if (wasUnlit) toggle.click()
+
+        // image upload path: a generated bitmap stands in for an imported file
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 4
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = '#c0392b'
+        ctx.fillRect(0, 0, 4, 4)
+        const material = await scene.decals.createMaterial({
+            baseColor: await createImageBitmap(canvas),
+        })
+        const uploaded = {
+            channels: material.channels,
+            textures: [
+                material.baseColorTexture,
+                material.normalTexture,
+                material.metallicRoughnessTexture,
+                material.emissionTexture,
+            ].every((entry) => !!entry?.view && !!entry?.sampler),
+        }
+
+        // paint: click toward the middle of the viewport until a surface is hit
+        editor.paintDecals(true)
+        const points = [[720, 450], [720, 400], [660, 470], [780, 430], [720, 520]]
+        let paintedNodeId = null
+        for (const [x, y] of points) {
+            await editor.paintDecalAt(x, y)
+            const live = scene.decals.decals
+            if (live.length > 0) {
+                paintedNodeId = editor.bindings.nodeEntries().find(
+                    ([, node]) => node === live[0].parent
+                )?.[0] ?? null
+                break
+            }
+        }
+        editor.paintDecals(false)
+
+        // let frames run so the decal pass encodes (and validates)
+        const meshesBefore = scene.meshRenderDataStorage.data.size
+        let drawn = 0
+        for (let i = 0; i < 30; i++) {
+            await new Promise((resolve) => requestAnimationFrame(resolve))
+            drawn = Math.max(drawn, renderer.decalDrawCount)
+        }
+        // the decal gizmo is on by default, so its wireframe marker mesh must
+        // have been built and rendered alongside the decal itself
+        const gizmoMeshes =
+            scene.meshRenderDataStorage.data.size - meshesBefore
+
+        // the inspector must render a Decal card: a picker per texture channel
+        // plus the component's own numeric schemas
+        editor.select(paintedNodeId)
+        const inspector = document.querySelector('#editor-inspector-body')
+        const decalCard = [...inspector.querySelectorAll('.ed-card')].find(
+            (card) =>
+                card
+                    .querySelector('.ed-card-label')
+                    ?.textContent?.trim()
+                    .startsWith('Decal')
+        )
+        const fieldLabels = decalCard
+            ? [...decalCard.querySelectorAll('.ed-field > label')].map(
+                  (label) => label.textContent.trim()
+              )
+            : []
+
+        const doc = editor.serialize()
+        const node = doc.nodes.find((entry) => entry.id === paintedNodeId)
+        const json = (node?.components ?? []).filter(
+            (component) => component.type === 'decal'
+        )
+
+        await editor.undo()
+        const afterUndo = scene.decals.decals.length
+        if (wasUnlit) toggle.click()
+        return {
+            uploaded,
+            painted: !!paintedNodeId,
+            paintedNodeId,
+            drawn,
+            gizmoMeshes,
+            fieldLabels,
+            texturePickers: decalCard
+                ? decalCard.querySelectorAll('select').length
+                : 0,
+            serialized: json.length,
+            roll: json[0]?.roll,
+            size: json[0]?.size,
+            normalLength: json[0]
+                ? Math.hypot(...json[0].normal).toFixed(3)
+                : null,
+            factors: json[0]?.material?.baseColorFactor,
+            afterUndo,
+            restoredVariant: renderer.pipeline.geometryVariant,
+        }
+    })()`)
+    const decalResult = decals.result.value
+    if (
+        decals.exceptionDetails ||
+        decalResult.uploaded.channels !== 1 ||
+        !decalResult.uploaded.textures ||
+        !decalResult.painted ||
+        decalResult.drawn < 1 ||
+        decalResult.gizmoMeshes < 1 ||
+        decalResult.texturePickers !== 4 ||
+        !['Base Color', 'Normal Map', 'Rough/Metal', 'Emission'].every(
+            (label) => decalResult.fieldLabels.includes(label)
+        ) ||
+        ![
+            'Size',
+            'Local Position',
+            'Local Normal',
+            'Roll (°)',
+            'Opacity',
+        ].every((label) => decalResult.fieldLabels.includes(label)) ||
+        decalResult.serialized !== 1 ||
+        typeof decalResult.roll !== 'number' ||
+        decalResult.normalLength !== '1.000' ||
+        decalResult.afterUndo !== 0 ||
+        decalResult.restoredVariant !== 'unlit'
+    ) {
+        throw new Error(`Decal smoke failed: ${JSON.stringify(decals)}`)
+    }
+
     const skybox = await evaluate(`(async () => {
         await __wheezyEditor.app.setSkybox({mode:'color',color:[0.08,0.15,0.25]})
         await __wheezyEditor.app.setSkybox(null)
@@ -232,7 +367,7 @@ try {
     if (issues.length)
         throw new Error(`Browser issues:\n${issues.join('\n---\n')}`)
     console.log(
-        'Editor smoke passed: default scene, duplicate GLB, skybox changes, play/edit, zero issues'
+        'Editor smoke passed: default scene, duplicate GLB, decal paint/draw/serialize/undo, skybox changes, play/edit, zero issues'
     )
 
     const version = await (

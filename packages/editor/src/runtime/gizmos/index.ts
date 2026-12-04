@@ -18,6 +18,7 @@ import { PhysicsGizmo } from './PhysicsGizmo'
 
 export { LightGizmo } from './LightGizmo'
 export { PhysicsGizmo, buildGizmoGeometry } from './PhysicsGizmo'
+export { DecalGizmo } from './DecalGizmo'
 
 export function registerDefaultGizmos(scene: IScene) {
     scene.gizmoSyncers.push(

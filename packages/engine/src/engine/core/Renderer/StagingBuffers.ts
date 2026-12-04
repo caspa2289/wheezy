@@ -1,5 +1,6 @@
 import {
     CULL_LIGHTS_BUFFER_SIZE,
+    DECAL_INSTANCES_BUFFER_SIZE,
     DIRECTIONAL_LIGHT_BYTESTRIDE,
     MAX_DIRECTIONAL_LIGHTS,
     MAX_POINT_LIGHTS,
@@ -68,6 +69,10 @@ export class StagingBuffers {
 
     readonly skinPalette = new ArrayBuffer(SKIN_PALETTE_BUFFER_SIZE)
     readonly skinPaletteFloats = new Float32Array(this.skinPalette)
+
+    readonly decalInstances = new ArrayBuffer(DECAL_INSTANCES_BUFFER_SIZE)
+    readonly decalInstanceFloats = new Float32Array(this.decalInstances)
+    readonly decalInstanceInts = new Uint32Array(this.decalInstances)
 
     readonly morphWeights = new ArrayBuffer(MORPH_WEIGHTS_BUFFER_SIZE)
     readonly morphWeightsFloats = new Float32Array(this.morphWeights)

@@ -2,9 +2,12 @@ import {
     AudioListener,
     AudioSource,
     Collider,
+    DECAL_CHANNELS,
+    Decal,
     DirectionalLightV2,
     EntityTypes,
     type ICharacterControllerOptions,
+    type IDecalMaterial,
     type IGameObject,
     type IMaterial,
     type IScene,
@@ -16,17 +19,19 @@ import {
     ScriptComponent,
     WheezyGLBLoader,
 } from '@wheezy/engine'
-import { vec3, vec4, type Vec3 } from 'wgpu-matrix'
+import { vec3, vec4, type Vec3, type Vec4 } from 'wgpu-matrix'
 import { CharacterController } from '../gameplay/CharacterController'
 import { createPrimitiveMesh } from '../primitives'
 import { scriptPropertyDefaults } from '../scripting/ScriptLibrary'
-import { type DocumentBindings } from './bindings'
+import { type DocumentBindings, type IDecalAssetRefs } from './bindings'
 import {
     type IAnimatorComponentJson,
     type IAudioListenerComponentJson,
     type IAudioSourceComponentJson,
     type ICharacterControllerComponentJson,
     type IColliderComponentJson,
+    type IDecalComponentJson,
+    type IDecalMaterialJson,
     type IDirectionalLightComponentJson,
     type IPointLightComponentJson,
     type IPrimitiveComponentJson,
@@ -39,13 +44,15 @@ import {
     type TColliderShapeJson,
     type TComponentJson,
     type TVec3Json,
+    type TVec4Json,
 } from './types'
 
 /**
  * The component descriptor logic: `applyComponent` instantiates one document
  * component onto a live node, `serializeComponents` reads a live node back
  * into document JSON (canonical order: model, camera, listener, rigidBody,
- * colliders, lights, animator, controller, sources, scripts — diff-stable).
+ * colliders, decals, lights, animator, controller, sources, scripts —
+ * diff-stable).
  *
  * Components whose authored state is not fully recoverable from the live
  * object (animator playback config, controller options) round-trip through
@@ -64,6 +71,13 @@ const vec3ToTuple = (value: Vec3): TVec3Json => [
     value[0]!,
     value[1]!,
     value[2]!,
+]
+
+const vec4ToTuple = (value: Vec4): TVec4Json => [
+    value[0]!,
+    value[1]!,
+    value[2]!,
+    value[3]!,
 ]
 
 function materialToJson(material: IMaterial): IMaterialOverrideJson {
@@ -170,6 +184,132 @@ function shapeToJson(shape: TColliderShape): TColliderShapeJson {
                 vertices: Array.from(shape.vertices),
                 indices: Array.from(shape.indices),
             }
+    }
+}
+
+const DEG_TO_RAD = Math.PI / 180
+const RAD_TO_DEG = 180 / Math.PI
+
+/**
+ * Canonical key for a decal material: identical refs and factors share one set
+ * of GPU textures, so painting twenty decals with the same maps uploads once.
+ */
+function decalMaterialKey(json: IDecalMaterialJson): string {
+    return JSON.stringify([
+        json.baseColor ?? null,
+        json.normal ?? null,
+        json.metallicRoughness ?? null,
+        json.emission ?? null,
+        json.baseColorFactor ?? null,
+        json.emissiveFactor ?? null,
+        json.metallic ?? 0,
+        json.roughness ?? 1,
+        json.occlusion ?? 1,
+        json.normalScale ?? 1,
+        json.affectsOrm ?? false,
+    ])
+}
+
+async function loadImageAsset(
+    assetId: string | undefined,
+    context: IApplyContext,
+    channel: string
+): Promise<ImageBitmap | undefined> {
+    if (!assetId) {
+        return undefined
+    }
+    const asset = context.bindings.assets.get(assetId)
+    if (!asset || asset.kind !== 'image') {
+        throw new Error(
+            `wheezy editor: decal ${channel} references unknown image asset '${assetId}'`
+        )
+    }
+    const url = new URL(context.assetBase + asset.path, document.baseURI).href
+    const cached = context.bindings.imageCache.get(url)
+    if (cached) {
+        return cached
+    }
+    const response = await fetch(url)
+    if (!response.ok) {
+        throw new Error(
+            `wheezy editor: failed to load decal image '${asset.path}' (HTTP ${response.status})`
+        )
+    }
+    const bitmap = await createImageBitmap(await response.blob())
+    context.bindings.imageCache.set(url, bitmap)
+    return bitmap
+}
+
+/**
+ * Resolves a document decal material into a live, GPU-uploaded one. Materials
+ * with identical refs and factors share one upload, so repainting a surface
+ * with the same maps costs nothing. Exported for the inspector's texture-slot
+ * pickers, which rebuild a material when the user swaps one map.
+ */
+export async function resolveDecalMaterial(
+    json: IDecalMaterialJson,
+    context: IApplyContext
+): Promise<IDecalMaterial> {
+    const key = decalMaterialKey(json)
+    const cached = context.bindings.decalMaterials.get(key)
+    if (cached) {
+        return cached
+    }
+    const [baseColor, normal, metallicRoughness, emission] = await Promise.all([
+        loadImageAsset(json.baseColor, context, 'base color'),
+        loadImageAsset(json.normal, context, 'normal'),
+        loadImageAsset(json.metallicRoughness, context, 'roughness'),
+        loadImageAsset(json.emission, context, 'emission'),
+    ])
+    const material = await context.scene.decals.createMaterial({
+        baseColor,
+        normal,
+        metallicRoughness,
+        emission,
+        baseColorFactor: json.baseColorFactor
+            ? vec4.create(...json.baseColorFactor)
+            : undefined,
+        emissiveFactor: json.emissiveFactor
+            ? vec3.create(...json.emissiveFactor)
+            : undefined,
+        metallic: json.metallic,
+        roughness: json.roughness,
+        occlusion: json.occlusion,
+        normalScale: json.normalScale,
+        affectsOrm: json.affectsOrm,
+    })
+    context.bindings.decalMaterials.set(key, material)
+    return material
+}
+
+/**
+ * Reads a live decal material back into document JSON. `refs` supplies the
+ * image asset ids, which the live material does not retain (it holds GPU
+ * textures only).
+ */
+export function decalMaterialToJson(
+    material: IDecalMaterial,
+    refs: IDecalAssetRefs
+): IDecalMaterialJson {
+    // `affectsOrm` is not stored on the live material — it is exactly the case
+    // where the ORM channel writes without an ORM texture behind it
+    const affectsOrm =
+        (material.channels & DECAL_CHANNELS.orm) !== 0 &&
+        refs.metallicRoughness === undefined
+    return {
+        ...(refs.baseColor ? { baseColor: refs.baseColor } : {}),
+        ...(refs.normal ? { normal: refs.normal } : {}),
+        ...(refs.metallicRoughness
+            ? { metallicRoughness: refs.metallicRoughness }
+            : {}),
+        ...(refs.emission ? { emission: refs.emission } : {}),
+        baseColorFactor: vec4ToTuple(material.baseColorFactor),
+        emissiveFactor: vec3ToTuple(material.emissiveFactor),
+        metallic: material.metallic,
+        roughness: material.roughness,
+        occlusion: material.occlusion,
+        normalScale: material.normalScale,
+        ...(affectsOrm ? { affectsOrm: true } : {}),
     }
 }
 
@@ -301,6 +441,31 @@ export async function applyComponent(
                     filter: json.layers.filter,
                 },
                 density: json.density,
+            })
+            return
+        }
+        case 'decal': {
+            const material = await resolveDecalMaterial(json.material, context)
+            const decal = new Decal(node, scene.decals, {
+                material,
+                position: vec3.create(...json.position),
+                normal: vec3.create(...json.normal),
+                // the document authors degrees; the live component is radians
+                roll: json.roll * DEG_TO_RAD,
+                size: vec3.create(...json.size),
+                opacity: json.opacity,
+                lifetime: json.lifetime,
+                fadeTime: json.fadeTime,
+                priority: json.priority,
+                angleFade: json.angleFade,
+            })
+            // asset ids are not recoverable from the live material (it holds
+            // GPU textures), so they round-trip through the bindings
+            bindings.setDecalAssets(decal.id, {
+                baseColor: json.material.baseColor,
+                normal: json.material.normal,
+                metallicRoughness: json.material.metallicRoughness,
+                emission: json.material.emission,
             })
             return
         }
@@ -499,6 +664,27 @@ export function serializeComponents(
                 ? { density: collider.density }
                 : {}),
         } satisfies IColliderComponentJson)
+    }
+
+    for (const decal of gameObject.getComponents(EntityTypes.decal)) {
+        out.push({
+            type: 'decal',
+            material: decalMaterialToJson(
+                decal.material,
+                bindings.decalAssetsOf(decal.id) ?? {}
+            ),
+            position: vec3ToTuple(decal.position),
+            normal: vec3ToTuple(decal.normal),
+            roll: decal.roll * RAD_TO_DEG,
+            size: vec3ToTuple(decal.size),
+            opacity: decal.opacity,
+            ...(decal.lifetime !== undefined
+                ? { lifetime: decal.lifetime }
+                : {}),
+            fadeTime: decal.fadeTime,
+            priority: decal.priority,
+            angleFade: decal.angleFade,
+        } satisfies IDecalComponentJson)
     }
 
     for (const light of gameObject.getComponents(EntityTypes.light)) {

@@ -18,6 +18,7 @@ import { Environment } from './Environment'
 import { FramePlan } from './FramePlan'
 import { type RenderFrameContext, type RenderPipeline } from './RenderPipeline'
 import { GpuTimer } from './GpuTimer'
+import { DecalUploader } from './DecalUploader'
 import { LightUploader } from './LightUploader'
 import { MeshGpuData } from './MeshGpuData'
 import { Pipelines } from './Pipelines'
@@ -29,6 +30,8 @@ import { SkinningUploader } from './SkinningUploader'
 import { StagingBuffers } from './StagingBuffers'
 import {
     ANIM_DRAW_SLOT_SIZE,
+    DECAL_BOX_VERTICES,
+    DECAL_INDEX_SLOT_SIZE,
     HDR_TARGET_FORMAT,
     NODE_INDEX_SLOT_SIZE,
     SHADOW_INDEX_SLOT_SIZE,
@@ -62,6 +65,7 @@ export class Renderer implements IRenderer {
     #pipelines!: Pipelines
     #environment!: Environment
     #lightUploader!: LightUploader
+    #decalUploader!: DecalUploader
     #shadowCasters!: ShadowCasters
     #skinning!: SkinningUploader
     #meshGpuData!: MeshGpuData
@@ -128,6 +132,13 @@ export class Renderer implements IRenderer {
             this.#staging,
             this.#context.canvas
         )
+        this.#decalUploader = new DecalUploader(
+            device,
+            this.#layouts,
+            this.#staging
+        )
+        // the decal pass samples the G-buffer depth, which is viewport-sized
+        this.#decalUploader.rebindDepth(this.#targets.depth)
         this.#shadowCasters = new ShadowCasters(
             device,
             this.#layouts,
@@ -152,6 +163,7 @@ export class Renderer implements IRenderer {
         )
         this.#passHandlers = {
             geometry: this.#encodeGeometryPass,
+            decal: this.#encodeDecalPass,
             shadow: this.#encodeShadowPass,
             culling: this.#encodeCullingPass,
             lighting: this.#encodeLightingPass,
@@ -290,6 +302,7 @@ export class Renderer implements IRenderer {
         this.#postInputCache.clear()
         this.#fxaaInputCache.clear()
         this.#lightUploader.resize(width, height)
+        this.#decalUploader?.rebindDepth(this.#targets.depth)
         if (this.#framePlan.pipeline.has('lighting')) {
             this.#lightingShadowBindGroup =
                 this.#createLightingShadowBindGroup()
@@ -371,6 +384,10 @@ export class Renderer implements IRenderer {
 
     get pipeline(): RenderPipeline {
         return this.#framePlan.pipeline
+    }
+
+    get decalDrawCount(): number {
+        return this.#decalUploader?.frameCount ?? 0
     }
 
     setPipeline(
@@ -568,6 +585,10 @@ export class Renderer implements IRenderer {
         // joint palettes (jointWorld × inverseBind from the traversal
         // staging) and morph weights — one writeBuffer each
         this.#skinning.upload(this.#staging)
+        // decal world boxes resolve from the same scene-tree matrices the
+        // traversal just used, so decals on animated or simulated objects land
+        // on this frame's poses
+        this.#decalUploader.update(scene, scratchViewProjection)
 
         const afterTraverse = performance.now()
         Profiler.sample('traverse', afterTraverse - afterUploads)
@@ -578,9 +599,11 @@ export class Renderer implements IRenderer {
         const culling =
             lighting &&
             (scene.pointLights.length > 0 || scene.spotLights.length > 0)
-        const passes = this.#framePlan.resolve(shadow, culling)
+        const decals = this.#decalUploader.frameCount > 0
+        const passes = this.#framePlan.resolve(shadow, culling, decals)
         this.#renderFrameContext.shadow = shadow
         this.#renderFrameContext.culling = culling
+        this.#renderFrameContext.decals = decals
         const swapchain = this.#context.getCurrentTextureView()
         this.#framePlan.setSwapchainView(swapchain)
         this.#resetFrameResources(swapchain)
@@ -658,6 +681,39 @@ export class Renderer implements IRenderer {
                 lastPipeline = entry.geometryPipeline
             }
             this.#meshGpuData.encodeMesh(mesh, entry, pass, batch.meshes.length)
+        }
+
+        pass.end()
+    }
+
+    #encodeDecalPass = (commandEncoder: GPUCommandEncoder) => {
+        const uploader = this.#decalUploader
+        if (uploader.frameCount === 0) {
+            return
+        }
+        // no depth attachment: the pass samples the G-buffer depth instead, so
+        // out-of-box fragments are rejected in the shader (see decal.wgsl)
+        const pass = commandEncoder.beginRenderPass(
+            this.#framePlan.decalPassDescriptor
+        )
+
+        pass.setBindGroup(0, this.#framePlan.viewParamsBindGroup)
+        pass.setPipeline(this.#pipelines.decal)
+
+        const offsets = this.#dynamicOffsets
+        const decals = uploader.frameDecals
+        let lastMaterial: GPUBindGroup | null = null
+        for (let i = 0; i < uploader.frameCount; i++) {
+            // slot i of the index buffer holds the value i, so the draw index
+            // is also the dynamic-offset selector
+            offsets[0] = i * DECAL_INDEX_SLOT_SIZE
+            pass.setBindGroup(1, uploader.paramsBindGroup, offsets, 0, 1)
+            const material = uploader.materialBindGroup(decals[i]!.material)
+            if (material !== lastMaterial) {
+                pass.setBindGroup(2, material)
+                lastMaterial = material
+            }
+            pass.draw(DECAL_BOX_VERTICES)
         }
 
         pass.end()

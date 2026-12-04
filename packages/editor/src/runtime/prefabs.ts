@@ -52,6 +52,16 @@ export function createPrefabDocument(
             ) {
                 collect(component.asset)
             }
+            // a decal references image assets per texture channel rather than
+            // through a single `asset` field — the string-valued entries of its
+            // material are exactly those channel refs
+            if (component.type === 'decal') {
+                for (const value of Object.values(component.material)) {
+                    if (typeof value === 'string') {
+                        collect(value)
+                    }
+                }
+            }
         }
     }
     return {
@@ -108,6 +118,15 @@ export function validatePrefab(document: IPrefabDocument): IPrefabDocument {
                 throw new Error(
                     `Prefab node '${node.name}' references missing asset '${component.asset}'`
                 )
+            }
+            if (component.type === 'decal') {
+                for (const value of Object.values(component.material)) {
+                    if (typeof value === 'string' && !document.assets[value]) {
+                        throw new Error(
+                            `Prefab node '${node.name}' references missing decal image asset '${value}'`
+                        )
+                    }
+                }
             }
         }
     }

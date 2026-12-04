@@ -4,6 +4,7 @@ import {
     type IAudioSystem,
     type IBufferStorage,
     EntityTypes,
+    type IDecalSystem,
     type IGameObject,
     type IImageStorage,
     type IMesh,
@@ -34,6 +35,7 @@ import { type IDirectionalLight } from '../lights/DirectionalLightV2'
 import { type IPointLight, type ISpotLight } from '../lights'
 import { AnimationSystem } from '../animation'
 import { PhysicsSystem } from '../physics'
+import { DecalSystem } from '../Decal'
 import { ScriptSystem } from '../scripting'
 import { AudioSystem } from '../audio'
 import { type IPhysicsSystem } from '../../types'
@@ -57,6 +59,7 @@ export class Scene implements IScene {
     skins: ISkin[] = []
     readonly animations: IAnimationSystem = new AnimationSystem()
     readonly physics: IPhysicsSystem = new PhysicsSystem()
+    readonly decals: IDecalSystem = new DecalSystem(this)
     readonly scripts: IScriptSystem = new ScriptSystem(this)
     readonly audio: IAudioSystem
     environment?: ISceneEnvironment
@@ -250,6 +253,7 @@ export class Scene implements IScene {
         renderer.releaseScene(this)
         this.skins.length = 0
         this.physics.dispose()
+        this.decals.dispose()
         this.animations.dispose()
         this.scripts.dispose()
         this.audio.dispose()

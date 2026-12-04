@@ -5,6 +5,7 @@ import {
     IndexedDbSaveStore,
     Profiler,
     renderer,
+    type IRaycastHit,
     type RenderPipeline,
 } from '@wheezy/engine'
 import { mat4, vec3 } from 'wgpu-matrix'
@@ -44,6 +45,7 @@ import {
     renameNodeCommand,
     reparentNodeCommand,
     setAudioSourceAssetCommand,
+    setDecalAssetCommand,
     setPropertyCommand,
     setTransformCommand,
 } from './commands/operations'
@@ -59,6 +61,7 @@ import { Picker } from './picking/Picker'
 import {
     computeNodeAabb,
     EDITOR_PICK_LAYERS,
+    GAME_PICK_LAYERS,
     GIZMO_PICK_LAYERS,
     PickProxies,
 } from './picking/PickProxies'
@@ -71,7 +74,7 @@ import {
 } from './ui/assets'
 import { showConfirmDialog, showTextDialog } from './ui/dialogs'
 import { HierarchyPanel, SCENE_SELECTION } from './ui/hierarchy'
-import { InspectorPanel } from './ui/inspector'
+import { InspectorPanel, defaultDecalJson } from './ui/inspector'
 import { ScenesPanel } from './ui/scenes'
 import { buildEditorUi, type EditorUi } from './ui/shell'
 
@@ -129,6 +132,10 @@ export class EditorApp {
     #gizmo: TransformGizmo
     #tool: TTransformTool = 'translate'
     #gizmoDragging = false
+    /** decal paint mode: viewport clicks add a decal instead of selecting */
+    #paintDecals = false
+    /** image asset the paint brush uses, set by dropping one into the viewport */
+    #paintAssetId?: string
     #hierarchy: HierarchyPanel
     #inspector: InspectorPanel
     #scenes?: ScenesPanel
@@ -157,6 +164,7 @@ export class EditorApp {
             onImportModel: () => this.#assets.importModel(),
             onImportScript: () => this.#assets.importScript(),
             onImportAudio: () => this.#assets.importAudio(),
+            onImportImage: () => this.#assets.importImage(),
             onNewScript: () => this.#assets.newScript(),
             onUndo: () => {
                 void this.commands.undo()
@@ -181,6 +189,10 @@ export class EditorApp {
                 this.scene.showAudioGizmos = !this.scene.showAudioGizmos
                 this.#syncGizmoToggles()
             },
+            onToggleDecalGizmos: () => {
+                this.scene.showDecalGizmos = !this.scene.showDecalGizmos
+                this.#syncGizmoToggles()
+            },
             onToggleGizmoSpace: () => {
                 this.#gizmo.setSpace(
                     this.#gizmo.space === 'world' ? 'local' : 'world'
@@ -188,6 +200,7 @@ export class EditorApp {
                 this.#syncGizmoSpace()
             },
             onTogglePipeline: () => this.#togglePipeline(),
+            onTogglePaintDecals: () => this.togglePaintDecals(),
         })
 
         this.#proxies = new PickProxies(
@@ -366,6 +379,17 @@ export class EditorApp {
                             context,
                             nodeId,
                             sourceIndex,
+                            assetId
+                        )
+                    )
+                },
+                setDecalAsset: (nodeId, decalIndex, channel, assetId) => {
+                    void this.commands.execute(
+                        setDecalAssetCommand(
+                            context,
+                            nodeId,
+                            decalIndex,
+                            channel,
                             assetId
                         )
                     )
@@ -559,6 +583,16 @@ export class EditorApp {
             playProject: () => app.playProject(),
             select: (nodeId: string | null) => app.select(nodeId),
             pickAt: (x: number, y: number) => app.pickAtScreen(x, y),
+            paintDecals: (on: boolean) => {
+                if (app.paintDecals !== on) {
+                    app.togglePaintDecals()
+                }
+            },
+            paintingDecals: () => app.paintDecals,
+            setPaintAsset: (assetId: string | undefined) => {
+                app.paintAssetId = assetId
+            },
+            paintDecalAt: (x: number, y: number) => app.paintDecalAt(x, y),
             createNode: (spec: ICreateNodeSpec) => app.createNode(spec),
             savePrefab: (nodeId?: string) => app.savePrefab(nodeId),
             instantiatePrefab: (path: string, parentNodeId?: string | null) =>
@@ -1174,6 +1208,11 @@ export class EditorApp {
         if (this.#mode !== 'edit') {
             return null
         }
+        // paint mode replaces selection: the click adds a decal instead
+        if (this.#paintDecals) {
+            void this.paintDecalAt(clientX, clientY)
+            return null
+        }
         const nodeId = this.#picker.pickAt(clientX, clientY)
         this.select(nodeId)
         return nodeId
@@ -1289,6 +1328,13 @@ export class EditorApp {
             )
             return parentNodeId
         }
+        if (asset.kind === 'image') {
+            // an image becomes the decal paint brush — the decal itself is
+            // placed by clicking a surface in paint mode, or through the
+            // inspector's "Add Component → Decal: <asset>"
+            this.#registerDroppedAsset(asset)
+            return null
+        }
         return this.instantiatePrefab(asset.path, parentNodeId, position)
     }
 
@@ -1296,7 +1342,8 @@ export class EditorApp {
         if (
             (asset.kind !== 'model' &&
                 asset.kind !== 'script' &&
-                asset.kind !== 'audio') ||
+                asset.kind !== 'audio' &&
+                asset.kind !== 'image') ||
             !asset.assetId
         ) {
             this.#updateStatus(`asset '${asset.path}' has no asset id`, true)
@@ -1309,7 +1356,17 @@ export class EditorApp {
                     ? { kind: 'glb', path: asset.path }
                     : asset.kind === 'script'
                       ? { kind: 'script', path: asset.path }
-                      : { kind: 'audio', path: asset.path }
+                      : asset.kind === 'image'
+                        ? { kind: 'image', path: asset.path }
+                        : { kind: 'audio', path: asset.path }
+            )
+        }
+        if (asset.kind === 'image') {
+            // an image dropped into the viewport becomes the decal paint brush
+            this.#paintAssetId = asset.assetId
+            this.#updateStatus(
+                `image '${asset.path}' registered — it is now the decal paint brush`,
+                true
             )
         }
         return true
@@ -1851,7 +1908,8 @@ export class EditorApp {
             this.scene.showLightGizmos,
             this.scene.showColliderGizmos,
             this.scene.showCameraGizmos,
-            this.scene.showAudioGizmos
+            this.scene.showAudioGizmos,
+            this.scene.showDecalGizmos
         )
     }
 
@@ -1884,6 +1942,167 @@ export class EditorApp {
     #isTypingTarget(target: EventTarget | null) {
         const tag = (target as HTMLElement | null)?.tagName
         return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA'
+    }
+
+    // ---------- decal painting ----------
+
+    /** toggles viewport paint mode: clicks add a decal instead of selecting */
+    togglePaintDecals() {
+        this.#paintDecals = !this.#paintDecals
+        this.#ui.setPaintDecals(this.#paintDecals)
+        if (!this.#paintDecals) {
+            this.#updateStatus('Paint decals: off', true)
+            return
+        }
+        // no explicit brush chosen yet → adopt the project's first image asset,
+        // so the first click paints something recognizable rather than a bare
+        // white patch
+        this.#paintAssetId ??= [...this.scene.bindings.assets].find(
+            ([, asset]) => asset.kind === 'image'
+        )?.[0]
+        // decals blend into the G-buffer, which only the deferred pipeline has
+        if (renderer.pipeline.geometryVariant === 'unlit') {
+            this.#updateStatus(
+                'Paint decals: ON — but albedo/unlit has no decal pass: click the pipeline (eye) toggle for full lighting first',
+                true
+            )
+            return
+        }
+        this.#updateStatus(
+            `Paint decals: ON — brush: ${this.#paintAssetId ?? 'white patch'}; click a surface (precision follows its collider)`,
+            true
+        )
+    }
+
+    get paintDecals() {
+        return this.#paintDecals
+    }
+
+    /** the image asset the paint brush currently uses */
+    get paintAssetId() {
+        return this.#paintAssetId
+    }
+
+    set paintAssetId(assetId: string | undefined) {
+        this.#paintAssetId = assetId
+    }
+
+    /**
+     * Adds a decal on the surface under a viewport point. Placement precision
+     * equals pick-proxy/collider precision: the editor raycasts the static
+     * proxy boxes, so a curved or skinned receiver yields the box face normal
+     * rather than the true surface normal.
+     */
+    paintDecalAt(clientX: number, clientY: number): Promise<void> {
+        if (this.#mode !== 'edit') {
+            return Promise.resolve()
+        }
+        const surface = this.#paintSurface(clientX, clientY)
+        if (!surface) {
+            this.#updateStatus('decal paint: no surface under the cursor', true)
+            return Promise.resolve()
+        }
+        const json = defaultDecalJson(this.#paintAssetId)
+        const local = this.scene.decals.toLocalPlacement(
+            surface.gameObject,
+            surface.point,
+            surface.normal,
+            surface.up
+        )
+        json.position = [
+            local.position[0]!,
+            local.position[1]!,
+            local.position[2]!,
+        ]
+        json.normal = [local.normal[0]!, local.normal[1]!, local.normal[2]!]
+        // the document authors degrees; toLocalPlacement returns radians
+        json.roll = (local.roll * 180) / Math.PI
+        return this.commands.execute(
+            addComponentCommand(this.#createContext(), surface.nodeId, json)
+        )
+    }
+
+    /**
+     * The surface under a viewport point, for decal painting: the node, the
+     * world hit point/normal, and the camera's world up as the roll reference.
+     * Gizmo markers are never candidates — the GIZMO layer is not raycast.
+     */
+    #paintSurface(clientX: number, clientY: number) {
+        const ray = screenRay(this.scene, this.#canvas, clientX, clientY, {
+            origin: vec3.create(),
+            direction: vec3.create(),
+        })
+        if (!ray) {
+            return undefined
+        }
+        // Real colliders first: they return the true surface normal on curved
+        // shapes, whereas editor pick proxies are always boxes. The proxy pass
+        // covers nodes that have no collider; when both hit, the nearer wins.
+        const colliderHit = this.scene.physics.raycast(
+            ray.origin,
+            ray.direction,
+            1000,
+            { layers: { ...GAME_PICK_LAYERS } }
+        )
+        const proxyHit = this.scene.physics.raycast(
+            ray.origin,
+            ray.direction,
+            1000,
+            { layers: { ...EDITOR_PICK_LAYERS } }
+        )
+        const onCollider = colliderHit && this.#paintNodeFor(colliderHit)
+        const onProxy = proxyHit && this.#paintNodeFor(proxyHit)
+        let chosen = onCollider ?? onProxy
+        if (onCollider && onProxy && onCollider.nodeId !== onProxy.nodeId) {
+            // Different objects: the nearer one really is in front. For the
+            // SAME node the proxy box always encloses the collider, so it is
+            // always "nearer" — the collider's true surface normal must win.
+            chosen = colliderHit!.toi <= proxyHit!.toi ? onCollider : onProxy
+        }
+        if (!chosen) {
+            return undefined
+        }
+        // the camera's world up is row 1 of its view matrix (world→camera),
+        // which makes a painted decal read upright from the current viewpoint
+        const view = this.scene.camera.view
+        const up = vec3.create(view[1]!, view[5]!, view[9]!)
+        if (vec3.len(up) < 1e-6) {
+            vec3.set(0, 1, 0, up)
+        }
+        return { ...chosen, up }
+    }
+
+    /**
+     * Maps a physics hit to the document node that should own the decal.
+     * Pick proxies resolve straight through the proxy table; a real collider's
+     * node is found by walking its scene-tree path (ENGINE entity ids) for the
+     * deepest tracked ancestor — a model's collider may sit on an
+     * upload-created descendant. Editor-only objects (gizmo markers, the
+     * camera rig) are untracked and therefore never receive a decal.
+     */
+    #paintNodeFor(hit: IRaycastHit) {
+        const placement = { point: hit.point, normal: hit.normal }
+        const proxyNodeId = this.#proxies.nodeIdFor(hit.gameObject.id)
+        if (proxyNodeId) {
+            const gameObject =
+                this.scene.bindings.gameObjectByNodeId(proxyNodeId)
+            return gameObject
+                ? { nodeId: proxyNodeId, gameObject, ...placement }
+                : undefined
+        }
+        const path =
+            this.scene.objectManager.getObjectPath(hit.gameObject) ?? []
+        for (let i = path.length - 1; i >= 0; i--) {
+            const nodeId = this.scene.bindings.trackedNodeId(path[i]!)
+            if (!nodeId) {
+                continue
+            }
+            const gameObject = this.scene.bindings.gameObjectByNodeId(nodeId)
+            if (gameObject) {
+                return { nodeId, gameObject, ...placement }
+            }
+        }
+        return undefined
     }
 
     #updateStatus(message?: string, transient = false) {

@@ -9,6 +9,12 @@
  *   1 — G-buffer textures
  *   2 — light storage buffers
  *   3 — shadow atlas + shadow data + cluster culling results + IBL (merged)
+ *
+ * The decal pipeline is a layout of its own, so it is free to use all four
+ * slots; it uses three:
+ *   0 — uniforms (shared with every other pass)
+ *   1 — per-draw decal index + instance storage + G-buffer depth (sampled)
+ *   2 — one decal material's maps and sampler
  */
 export class BindGroupLayouts {
     readonly uniforms: GPUBindGroupLayout
@@ -17,6 +23,8 @@ export class BindGroupLayouts {
     readonly skinParams: GPUBindGroupLayout
     readonly lights: GPUBindGroupLayout
     readonly gBuffer: GPUBindGroupLayout
+    readonly decalParams: GPUBindGroupLayout
+    readonly decalMaterial: GPUBindGroupLayout
     readonly post: GPUBindGroupLayout
     readonly fxaa: GPUBindGroupLayout
     readonly shadowData: GPUBindGroupLayout
@@ -29,6 +37,7 @@ export class BindGroupLayouts {
 
     readonly geometryPipelineLayout: GPUPipelineLayout
     readonly lightingPipelineLayout: GPUPipelineLayout
+    readonly decalPipelineLayout: GPUPipelineLayout
     readonly postPipelineLayout: GPUPipelineLayout
     readonly fxaaPipelineLayout: GPUPipelineLayout
     readonly shadowPipelineLayout: GPUPipelineLayout
@@ -267,6 +276,70 @@ export class BindGroupLayouts {
             ],
         })
 
+        // group 1 of the decal pipeline: the per-draw decal index (dynamic
+        // offset into a slot buffer), the shared instance storage and the
+        // G-buffer depth — sampled, NOT attached, because the decal pass
+        // writes the four color targets and a texture cannot be both in one
+        // pass. The depth view changes on resize, so the bind group is rebuilt
+        // by DecalUploader.rebindDepth.
+        this.decalParams = device.createBindGroupLayout({
+            label: 'decal params bind group layout',
+            entries: [
+                {
+                    binding: 0,
+                    visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+                    buffer: {
+                        type: 'uniform',
+                        hasDynamicOffset: true,
+                        minBindingSize: 4,
+                    },
+                },
+                {
+                    binding: 1,
+                    visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+                    buffer: { type: 'read-only-storage' },
+                },
+                {
+                    binding: 2,
+                    visibility: GPUShaderStage.FRAGMENT,
+                    texture: { sampleType: 'depth' },
+                },
+            ],
+        })
+
+        // group 2 of the decal pipeline: one decal material's maps (absent
+        // channels bind 1×1 defaults and are skipped via the channel mask)
+        this.decalMaterial = device.createBindGroupLayout({
+            label: 'decal material bind group layout',
+            entries: [
+                {
+                    binding: 0,
+                    visibility: GPUShaderStage.FRAGMENT,
+                    texture: { sampleType },
+                },
+                {
+                    binding: 1,
+                    visibility: GPUShaderStage.FRAGMENT,
+                    texture: { sampleType },
+                },
+                {
+                    binding: 2,
+                    visibility: GPUShaderStage.FRAGMENT,
+                    texture: { sampleType },
+                },
+                {
+                    binding: 3,
+                    visibility: GPUShaderStage.FRAGMENT,
+                    texture: { sampleType },
+                },
+                {
+                    binding: 4,
+                    visibility: GPUShaderStage.FRAGMENT,
+                    sampler: { type: 'filtering' },
+                },
+            ],
+        })
+
         // group 0 is shared with the geometry/lighting passes (view + debug
         // params); group 1 carries only the HDR texture
         this.post = device.createBindGroupLayout({
@@ -462,6 +535,15 @@ export class BindGroupLayouts {
                 this.gBuffer,
                 this.lights,
                 this.shadow,
+            ],
+        })
+
+        this.decalPipelineLayout = device.createPipelineLayout({
+            label: 'decal pipeline layout',
+            bindGroupLayouts: [
+                this.uniforms,
+                this.decalParams,
+                this.decalMaterial,
             ],
         })
 

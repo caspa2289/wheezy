@@ -46,6 +46,8 @@ export interface IRenderer {
 
     outputSource: TRenderOutputSource
     pipeline: RenderPipeline
+    /** decals drawn in the last frame (after frustum culling and the cap) */
+    readonly decalDrawCount: number
 
     init: () => Promise<void>
     setPipeline: (

@@ -7,9 +7,11 @@
  * and the debug-visualization gizmos (`registerDefaultGizmos`). Kept free of
  * editor DOM chrome so game bundles never ship UI.
  */
-export { DocumentBindings } from './document/bindings'
+export { DocumentBindings, type IDecalAssetRefs } from './document/bindings'
 export {
     applyComponent,
+    decalMaterialToJson,
+    resolveDecalMaterial,
     serializeComponents,
     type IApplyContext,
 } from './document/components'
@@ -61,6 +63,7 @@ export {
 export {
     LightGizmo,
     PhysicsGizmo,
+    DecalGizmo,
     buildGizmoGeometry,
     registerDefaultGizmos,
 } from './gizmos'

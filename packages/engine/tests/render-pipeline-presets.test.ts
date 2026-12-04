@@ -45,6 +45,7 @@ describe('deferred render pipeline preset', () => {
         const pipeline = createDeferredPipeline()
         expect(pipeline.compile().stages.map(({ id }) => id)).toEqual([
             'geometry',
+            'decal',
             'shadow',
             'culling',
             'lighting',
@@ -91,6 +92,7 @@ describe('deferred render pipeline preset', () => {
         )
         expect(pipeline.compile().stages.map(({ id }) => id)).toEqual([
             'geometry',
+            'decal',
             'shadow',
             'culling',
             'lighting',
@@ -98,6 +100,28 @@ describe('deferred render pipeline preset', () => {
             'damage-flash',
             'tonemap',
             'fxaa',
+        ])
+    })
+
+    test('runs the decal stage only for frames that actually have decals', () => {
+        const pipeline = createDeferredPipeline()
+        // decals rewrite the G-buffer in place, so they must sit between the
+        // geometry pass and every consumer of it
+        expect(pipeline.resolve({}).stages.map(({ id }) => id)).not.toContain(
+            'decal'
+        )
+        const resolved = pipeline.resolve({ decals: true }).stages
+        const ids = resolved.map(({ id }) => id)
+        expect(ids).toContain('decal')
+        expect(ids.indexOf('decal')).toBe(ids.indexOf('geometry') + 1)
+        expect(ids.indexOf('decal')).toBeLessThan(ids.indexOf('lighting'))
+        const decal = resolved[ids.indexOf('decal')]!
+        expect(decal.writes).toEqual([
+            'gbuffer.albedo',
+            'gbuffer.normal',
+            'gbuffer.metallicRoughness',
+            'gbuffer.emission',
+            'depth',
         ])
     })
 

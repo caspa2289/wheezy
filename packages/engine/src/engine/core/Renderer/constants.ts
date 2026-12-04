@@ -107,6 +107,36 @@ export const CULL_LIGHT_STRIDE = 48
 export const CULL_LIGHTS_BUFFER_SIZE =
     CULL_LIGHTS_HEADER_SIZE + MAX_CULL_LIGHTS * CULL_LIGHT_STRIDE
 
+// --- deferred decals ---
+// Decals are oriented boxes blended into the G-buffer between the geometry and
+// the lighting pass (see shaders/decal.wgsl). Instance layout must match
+// DecalInstance in decal.wgsl: two mat4 (world↔decal), then 5 vec4 —
+// base_color_factor, orm_factor (x=occlusion y=roughness z=metallic
+// w=reserved), emissive_factor, params (x=opacity y=normalScale
+// z=cos(angleFade) w=reserved) and flags (x=channel mask).
+export const DECAL_INSTANCE_FLOATS = 52
+export const DECAL_INSTANCE_STRIDE = DECAL_INSTANCE_FLOATS * 4
+export const MAX_DECALS = 256
+export const DECAL_INSTANCES_BUFFER_SIZE = MAX_DECALS * DECAL_INSTANCE_STRIDE
+// dynamic-offset stride for the per-draw decal index uniform
+// (WebGPU min uniform buffer offset alignment)
+export const DECAL_INDEX_SLOT_SIZE = 256
+export const MAX_DECAL_INDEX_SLOTS = MAX_DECALS
+export const DECAL_INDEX_BUFFER_SIZE =
+    MAX_DECAL_INDEX_SLOTS * DECAL_INDEX_SLOT_SIZE
+// decal channel mask bits (flags.x) — a channel whose bit is clear writes
+// alpha 0, so the premultiplied blend leaves that G-buffer target untouched
+export const DECAL_CHANNEL_BASE_COLOR = 1
+export const DECAL_CHANNEL_NORMAL = 2
+export const DECAL_CHANNEL_ORM = 4
+export const DECAL_CHANNEL_EMISSION = 8
+// surfaces turned away from the decal's projection axis beyond this angle
+// receive nothing; the fade ramps in over DECAL_ANGLE_FADE_RANGE past it
+export const DECAL_DEFAULT_ANGLE_FADE_DEGREES = 75
+export const DECAL_ANGLE_FADE_RANGE = 0.15
+// the procedural unit cube in decal.wgsl (12 triangles, no vertex buffer)
+export const DECAL_BOX_VERTICES = 36
+
 // --- mesh skinning & morph targets ---
 // joint palettes of every skin in a scene share one storage buffer; each
 // skin owns a contiguous run of mat4 slots (paletteOffset), and each draw

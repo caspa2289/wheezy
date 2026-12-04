@@ -1,5 +1,6 @@
 import {
     EntityTypes,
+    type IDecalMaterial,
     type IGameObject,
     type IPropertySchema,
     type IScene,
@@ -8,7 +9,10 @@ import {
 import { mat4 } from 'wgpu-matrix'
 import {
     applyComponent,
+    decalMaterialToJson,
+    resolveDecalMaterial,
     type DocumentBindings,
+    type IDecalAssetRefs,
     type IDocumentNode,
     type IPrefabDocument,
     instantiateNode,
@@ -17,6 +21,7 @@ import {
     serializeComponents,
     serializeNodeTree,
     type TComponentJson,
+    type TDecalTextureChannel,
     type TMatrixJson,
 } from '../../runtime'
 import { type IEditorCommand } from './CommandStack'
@@ -430,10 +435,82 @@ export function setAudioSourceAssetCommand(
     }
 }
 
+/**
+ * Swaps one image asset on a decal material channel. A live material is a set
+ * of GPU textures, so the whole material is rebuilt through the same cached
+ * resolver the document apply uses (identical refs + factors reuse one
+ * upload). Undo restores the previous material object and its asset refs.
+ */
+export function setDecalAssetCommand(
+    ctx: IEditorContext,
+    nodeId: string,
+    decalIndex: number,
+    channel: TDecalTextureChannel,
+    assetId: string | null
+): IEditorCommand {
+    let previousRefs: IDecalAssetRefs | undefined
+    let previousMaterial: IDecalMaterial | undefined
+    let captured = false
+
+    const decalOf = () =>
+        ctx.bindings
+            .gameObjectByNodeId(nodeId)
+            ?.getComponents(EntityTypes.decal)[decalIndex]
+
+    return {
+        label: `decal.${channel}`,
+        async do() {
+            const gameObject = ctx.bindings.gameObjectByNodeId(nodeId)
+            const decal = decalOf()
+            if (!gameObject || !decal) {
+                return
+            }
+            if (!captured) {
+                previousRefs = ctx.bindings.decalAssetsOf(decal.id)
+                previousMaterial = decal.material
+                captured = true
+            }
+            const refs: IDecalAssetRefs = {
+                ...(ctx.bindings.decalAssetsOf(decal.id) ?? {}),
+            }
+            if (assetId) {
+                refs[channel] = assetId
+            } else {
+                delete refs[channel]
+            }
+            decal.material = await resolveDecalMaterial(
+                decalMaterialToJson(decal.material, refs),
+                {
+                    scene: ctx.scene,
+                    node: gameObject,
+                    bindings: ctx.bindings,
+                    assetBase: ctx.assetBase,
+                }
+            )
+            ctx.bindings.setDecalAssets(decal.id, refs)
+            ctx.onNodesChanged([nodeId])
+        },
+        undo() {
+            const decal = decalOf()
+            if (!decal || !previousMaterial) {
+                return
+            }
+            decal.material = previousMaterial
+            if (previousRefs) {
+                ctx.bindings.setDecalAssets(decal.id, previousRefs)
+            } else {
+                ctx.bindings.clearDecalAssets(decal.id)
+            }
+            ctx.onNodesChanged([nodeId])
+        },
+    }
+}
+
 /** which component of a node a removal targets */
 export type TComponentTarget =
     | { kind: 'rigidBody' }
     | { kind: 'collider'; index: number }
+    | { kind: 'decal'; index: number }
     | { kind: 'light'; index: number }
     | { kind: 'primitive' }
     | { kind: 'script'; index: number }
@@ -473,6 +550,13 @@ export function removeComponentCommand(
                     (json) => json.type === 'collider'
                 )
                 const json = colliderJsons[target.index]
+                return json ? [json] : []
+            }
+            case 'decal': {
+                const decalJsons = serialized.filter(
+                    (json) => json.type === 'decal'
+                )
+                const json = decalJsons[target.index]
                 return json ? [json] : []
             }
             case 'light': {
@@ -539,6 +623,18 @@ export function removeComponentCommand(
                         EntityTypes.collider
                     )
                     colliders[target.index]?.destroy()
+                    break
+                }
+                case 'decal': {
+                    const decal = gameObject.getComponents(EntityTypes.decal)[
+                        target.index
+                    ]
+                    if (decal) {
+                        // asset refs are document-side only; the shared
+                        // material stays cached for undo and for other decals
+                        ctx.bindings.clearDecalAssets(decal.id)
+                        decal.destroy()
+                    }
                     break
                 }
                 case 'light': {
@@ -708,6 +804,19 @@ export function addComponentCommand(
                             EntityTypes.collider
                         )
                         colliders[colliders.length - 1]?.destroy()
+                        break
+                    }
+                    case 'decal': {
+                        // do() appended this command's decal, so the newest one
+                        // on the node is the one to take back off
+                        const decals = gameObject.getComponents(
+                            EntityTypes.decal
+                        )
+                        const decal = decals[decals.length - 1]
+                        if (decal) {
+                            ctx.bindings.clearDecalAssets(decal.id)
+                            decal.destroy()
+                        }
                         break
                     }
                     case 'directionalLight':
