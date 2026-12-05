@@ -71,6 +71,8 @@ export class RenderTargets {
 
         this.shadowDepthSampler = device.createSampler({
             compare: 'less',
+            magFilter: 'linear',
+            minFilter: 'linear',
             label: 'shadow depth sampler',
         })
 

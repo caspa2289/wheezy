@@ -20,6 +20,12 @@
             "name": "decal-test",
             "path": "scenes/decal-test.wheezy.json",
             "persistence": "snapshot"
+        },
+        {
+            "id": "anime",
+            "name": "Anime",
+            "path": "scenes/anime.wheezy.json",
+            "persistence": "snapshot"
         }
     ]
 }
