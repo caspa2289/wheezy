@@ -2,6 +2,7 @@ import { type Mat4, mat4, vec3 } from 'wgpu-matrix'
 import {
     type GeometryPipelineVariant,
     type IMesh,
+    type IImageCaptureOptions,
     type IRenderer,
     type IRendererProps,
     type IScene,
@@ -20,7 +21,7 @@ import { type RenderFrameContext, type RenderPipeline } from './RenderPipeline'
 import { GpuTimer } from './GpuTimer'
 import { DecalUploader } from './DecalUploader'
 import { LightUploader } from './LightUploader'
-import { MeshGpuData } from './MeshGpuData'
+import { alignTo, MeshGpuData } from './MeshGpuData'
 import { Pipelines } from './Pipelines'
 import { RenderTargets } from './RenderTargets'
 import { RendererContext } from './RendererContext'
@@ -496,7 +497,7 @@ export class Renderer implements IRenderer {
         this.#renderFrameContext.viewportHeight = this.#context.canvas.height
     }
 
-    public render(scene: IScene) {
+    public render(scene: IScene, outputView?: GPUTextureView) {
         const frameStart = performance.now()
 
         // resolve every light's world pose from its parent's scene-tree world
@@ -612,9 +613,9 @@ export class Renderer implements IRenderer {
         this.#renderFrameContext.shadow = shadow
         this.#renderFrameContext.culling = culling
         this.#renderFrameContext.decals = decals
-        const swapchain = this.#context.getCurrentTextureView()
-        this.#framePlan.setSwapchainView(swapchain)
-        this.#resetFrameResources(swapchain)
+        const output = outputView ?? this.#context.getCurrentTextureView()
+        this.#framePlan.setSwapchainView(output)
+        this.#resetFrameResources(output)
 
         this.#framePlan.pipeline.beginFrame()
         try {
@@ -642,6 +643,111 @@ export class Renderer implements IRenderer {
         if (gpuTimingThisFrame) {
             this.#gpuTimer.readTimestamps(passes)
         }
+    }
+
+    async captureImage(
+        scene: IScene,
+        options: IImageCaptureOptions
+    ): Promise<Blob> {
+        const { width, height, quality } = options
+        const type = options.type ?? 'image/png'
+        if (
+            !Number.isInteger(width) ||
+            !Number.isInteger(height) ||
+            width <= 0 ||
+            height <= 0
+        ) {
+            throw new RangeError('Capture dimensions must be positive integers')
+        }
+        const maxDimension = this.adapter.limits.maxTextureDimension2D
+        if (width > maxDimension || height > maxDimension) {
+            throw new RangeError(
+                `Capture dimensions exceed maxTextureDimension2D (${maxDimension})`
+            )
+        }
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) {
+            throw new TypeError(`Unsupported capture type '${type}'`)
+        }
+        if (
+            quality !== undefined &&
+            (!Number.isFinite(quality) || quality < 0 || quality > 1)
+        ) {
+            throw new RangeError('Capture quality must be in [0, 1]')
+        }
+
+        const canvas = this.#context.canvas
+        const previousWidth = canvas.width
+        const previousHeight = canvas.height
+        const bytesPerRow = alignTo(width * 4, 256)
+        const byteLength = bytesPerRow * height
+        if (byteLength > this.device.limits.maxBufferSize) {
+            throw new RangeError(
+                'Capture exceeds the device maximum buffer size'
+            )
+        }
+
+        let output: GPUTexture | undefined
+        let readback: GPUBuffer | undefined
+        let pixels: Uint8ClampedArray<ArrayBuffer> | undefined
+        try {
+            this.resize(width, height)
+            scene.camera.resize(width, height)
+            output = this.device.createTexture({
+                label: 'offscreen image capture',
+                size: [width, height],
+                format: this.swapChainFormat,
+                usage:
+                    GPUTextureUsage.RENDER_ATTACHMENT |
+                    GPUTextureUsage.COPY_SRC,
+            })
+            readback = this.device.createBuffer({
+                label: 'offscreen image readback',
+                size: byteLength,
+                usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+            })
+
+            this.render(scene, output.createView())
+            const encoder = this.device.createCommandEncoder({
+                label: 'offscreen image copy',
+            })
+            encoder.copyTextureToBuffer(
+                { texture: output },
+                { buffer: readback, bytesPerRow, rowsPerImage: height },
+                [width, height]
+            )
+            this.device.queue.submit([encoder.finish()])
+            await readback.mapAsync(GPUMapMode.READ)
+
+            const source = new Uint8Array(readback.getMappedRange())
+            pixels = new Uint8ClampedArray(width * height * 4)
+            const rowBytes = width * 4
+            for (let y = 0; y < height; y++) {
+                pixels.set(
+                    source.subarray(
+                        y * bytesPerRow,
+                        y * bytesPerRow + rowBytes
+                    ),
+                    y * rowBytes
+                )
+            }
+            for (let i = 3; i < pixels.length; i += 4) {
+                pixels[i] = 255
+            }
+            readback.unmap()
+        } finally {
+            readback?.destroy()
+            output?.destroy()
+            this.resize(previousWidth, previousHeight)
+            scene.camera.resize(previousWidth, previousHeight)
+        }
+
+        const offscreen = new OffscreenCanvas(width, height)
+        const context = offscreen.getContext('2d')
+        if (!context || !pixels) {
+            throw new Error('Failed to create the offscreen image encoder')
+        }
+        context.putImageData(new ImageData(pixels, width, height), 0, 0)
+        return offscreen.convertToBlob({ type, quality })
     }
 
     /**

@@ -1,4 +1,4 @@
-import { type IRenderer } from '../Renderer'
+import { type IImageCaptureOptions, type IRenderer } from '../Renderer'
 import { type RenderPipeline } from '../../../core/Renderer/RenderPipeline'
 import { type IScene } from '../Scene'
 import { type IAudioManager } from '../audio'
@@ -17,6 +17,11 @@ export interface IEngine {
     render: (time?: number) => void
     /** advances and renders the active scene once using seconds; does not schedule a frame */
     step: (dtSeconds?: number) => void
+    /**
+     * captures the active scene's current state at an explicit resolution without
+     * advancing simulation or scheduling a frame; pauses/resumes an active loop
+     */
+    captureImage: (options: IImageCaptureOptions) => Promise<Blob>
     dispose: () => void
 }
 

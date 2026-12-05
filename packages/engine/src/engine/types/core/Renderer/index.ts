@@ -21,6 +21,18 @@ export type GeometryPipelineVariant = 'deferred' | 'unlit'
 
 /** post-chain anti-aliasing mode; 'none' skips the FXAA pass entirely */
 export type TAntiAliasing = 'none' | 'fxaa'
+export type TImageCaptureType = 'image/png' | 'image/jpeg' | 'image/webp'
+
+export interface IImageCaptureOptions {
+    /** output width in pixels, independent of the visible canvas */
+    width: number
+    /** output height in pixels, independent of the visible canvas */
+    height: number
+    /** defaults to image/png */
+    type?: TImageCaptureType
+    /** JPEG/WebP quality in [0, 1]; ignored for PNG */
+    quality?: number
+}
 
 export type TSkyboxBitmaps = [
     ImageBitmap,
@@ -55,6 +67,11 @@ export interface IRenderer {
         options?: { disposePrevious?: boolean }
     ) => void
     render: (scene: IScene) => void
+    /** renders the current scene state once into an offscreen target and encodes it */
+    captureImage: (
+        scene: IScene,
+        options: IImageCaptureOptions
+    ) => Promise<Blob>
     setGeometryVariant: (variant: GeometryPipelineVariant) => void
     dispose: () => void
     buildRenderPipeline: (mesh: IMesh, scene: IScene) => void

@@ -1,6 +1,7 @@
 import {
     type IScene,
     type IEngine,
+    type IImageCaptureOptions,
     type IRenderer,
     type IAudioManager,
     type ISceneManager,
@@ -23,6 +24,7 @@ export class Engine implements IEngine {
     #resizeObserver?: ResizeObserver
     #prevFrameTime = 0
     #frameHandle?: number
+    #capturePromise?: Promise<Blob>
     #scene?: IScene
     #disposed = false
 
@@ -59,9 +61,8 @@ export class Engine implements IEngine {
      * by `initEngine({ autoResize: true })`.
      *
      * This **overrides any manual `renderer.resize`** on the next layout
-     * change, so to hold a fixed off-screen resolution (an 8K capture, say)
-     * either skip `autoResize` and drive `resize` yourself, or set the canvas's
-     * CSS size so that CSS × devicePixelRatio equals the target.
+     * change. For a fixed high-resolution offscreen image, use `captureImage`
+     * instead; its explicit dimensions are independent of this observer.
      *
      * The canvas must have a CSS size of its own: with none, `clientWidth`
      * follows the backing store, so this observer would feed `resize` its own
@@ -110,7 +111,7 @@ export class Engine implements IEngine {
 
     public step(dtSeconds = 0) {
         const scene = this.#scene
-        if (this.#disposed || !scene) {
+        if (this.#disposed || this.#capturePromise || !scene) {
             return
         }
         scene.objectManager.beginFrame()
@@ -136,8 +137,45 @@ export class Engine implements IEngine {
         this.#renderer.render(scene)
     }
 
-    public render(time = 0) {
+    public captureImage(options: IImageCaptureOptions): Promise<Blob> {
         if (this.#disposed) {
+            return Promise.reject(new Error('Cannot capture a disposed engine'))
+        }
+        if (!this.#scene) {
+            return Promise.reject(
+                new Error('Cannot capture without an active scene')
+            )
+        }
+        if (this.#capturePromise) {
+            return Promise.reject(
+                new Error('An image capture is already in progress')
+            )
+        }
+
+        const resumeRendering = this.#frameHandle !== undefined
+        if (this.#frameHandle !== undefined) {
+            cancelAnimationFrame(this.#frameHandle)
+            this.#frameHandle = undefined
+        }
+        this.#prevFrameTime = 0
+        const scene = this.#scene
+        const capture = (async () => {
+            try {
+                scene.objectManager.beginFrame()
+                return await this.#renderer.captureImage(scene, options)
+            } finally {
+                this.#capturePromise = undefined
+                if (resumeRendering && !this.#disposed) {
+                    this.render()
+                }
+            }
+        })()
+        this.#capturePromise = capture
+        return capture
+    }
+
+    public render(time = 0) {
+        if (this.#disposed || this.#capturePromise) {
             return
         }
         if (this.#frameHandle === undefined) {

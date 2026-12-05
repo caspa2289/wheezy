@@ -343,6 +343,47 @@ try {
         !modes.result.value.runtimeSettingRetained
     )
         throw new Error(`Play/edit transition failed: ${JSON.stringify(modes)}`)
+    const imageCapture = await evaluate(`(async () => {
+        const canvas = WheezyEngine.renderer.context.canvas
+        const previous = { width: canvas.width, height: canvas.height }
+        const blob = await WheezyEngine.captureImage({ width: 2560, height: 1440 })
+        const bitmap = await createImageBitmap(blob)
+        const inspection = document.createElement('canvas')
+        inspection.width = bitmap.width
+        inspection.height = bitmap.height
+        const context = inspection.getContext('2d')
+        context.drawImage(bitmap, 0, 0)
+        const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data
+        let minimum = 255
+        let maximum = 0
+        let opaque = true
+        for (let i = 0; i < pixels.length; i += 400) {
+            const luma = pixels[i] * 0.2126 + pixels[i + 1] * 0.7152 + pixels[i + 2] * 0.0722
+            minimum = Math.min(minimum, luma)
+            maximum = Math.max(maximum, luma)
+            opaque = opaque && pixels[i + 3] === 255
+        }
+        bitmap.close()
+        return {
+            type: blob.type,
+            width: inspection.width,
+            height: inspection.height,
+            restored: canvas.width === previous.width && canvas.height === previous.height,
+            nonBlank: maximum - minimum > 40,
+            opaque,
+        }
+    })()`)
+    if (
+        imageCapture.exceptionDetails ||
+        imageCapture.result.value?.type !== 'image/png' ||
+        imageCapture.result.value?.width !== 2560 ||
+        imageCapture.result.value?.height !== 1440 ||
+        !imageCapture.result.value?.restored ||
+        !imageCapture.result.value?.nonBlank ||
+        !imageCapture.result.value?.opaque
+    ) {
+        throw new Error(`Image capture failed: ${JSON.stringify(imageCapture)}`)
+    }
     await Bun.sleep(500)
     const shot = await send('Page.captureScreenshot', { format: 'png' })
     await writeFile(
@@ -358,6 +399,7 @@ try {
                 duplicateModels: duplicate.result.value,
                 skyboxChanges: true,
                 playEdit: true,
+                imageCapture: imageCapture.result.value,
                 issues,
             },
             null,
@@ -367,7 +409,7 @@ try {
     if (issues.length)
         throw new Error(`Browser issues:\n${issues.join('\n---\n')}`)
     console.log(
-        'Editor smoke passed: default scene, duplicate GLB, decal paint/draw/serialize/undo, skybox changes, play/edit, zero issues'
+        'Editor smoke passed: default scene, duplicate GLB, decal paint/draw/serialize/undo, skybox changes, play/edit, 2560x1440 offscreen capture, zero issues'
     )
 
     const version = await (
